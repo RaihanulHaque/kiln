@@ -9,7 +9,9 @@ tests (9) pass there too. On the Galaxy A17 5G, `kiln-bench --decide` (new) meas
 - **EmbeddingGemma 2:** 240-300 ms in Q8, 155 ms in Q4.
 - **A picture decision:** 6-7 s.
 
-Not run at 0.7.0: the Flutter integration test, the tests on a phone, macOS, iOS.
+The Flutter integration test's EmbeddingGemma group (7 tests, `KILN_MEDIA` on, the new decide and
+decideMedia among them) passed on the A17 too. Not run at 0.7.0: the full Flutter suite, `kiln-tests` on a
+phone, macOS, iOS.
 
 - **Embedding models answer `kiln_decide`.** EmbeddingGemma 2 (and other embedding models)
   now answer typed questions the way MediaPipe's Decision Maker does. Each option's description

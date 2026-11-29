@@ -100,5 +100,5 @@ decisions belong in the background. `docs/devices/galaxy-a17-5g.md` has the tabl
   - Rust: `cargo test`.
   - Kotlin: host tests through Gradle (JDK 17).
   - React Native: the JS layer, `npm test`.
-- **Phone:** speed only, with `kiln-bench --decide` on the Galaxy A17 5G. Neither the tests nor accuracy were run there.
-- **Not run:** the Flutter integration test, the Pixel 8, macOS and iOS.
+- **Phone (Galaxy A17 5G):** speed with `kiln-bench --decide`, and the Flutter integration test's EmbeddingGemma group (7 passed: `decide` and `decideMedia` included). `kiln-tests` was not run there, and accuracy was not measured.
+- **Not run:** the Pixel 8, macOS and iOS.

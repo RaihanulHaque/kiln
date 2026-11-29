@@ -216,8 +216,8 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
 passed on Linux x86 on 2026-11-29, with `cargo test`, the Kotlin host tests (Gradle, JDK 17) and
 the React Native JS tests. Still open:
 
-- The Flutter integration test (the new decide tests were written, not run: no phone), the
-  phones, macOS, iOS.
+- The full Flutter suite (its EmbeddingGemma group, 7 tests with `KILN_MEDIA`, passed on the Galaxy A17 5G),
+  `kiln-tests` on a phone, macOS, iOS. A17 speed is in `docs/devices/galaxy-a17-5g.md`.
 - Calibration: one temperature per kind of state; labelled examples per option would fit it
   (`docs/DECISIONS.md`). Only EmbeddingGemma 2 was measured.
 
