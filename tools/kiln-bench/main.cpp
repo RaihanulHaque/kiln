@@ -7,6 +7,8 @@
 //   decision model   each run asks --calls questions (kiln_decide)     speed = ms per question
 //   embedding model  each run embeds --calls texts (kiln_embed), and with --mmproj and --media
 //                    each media file --media-calls times               speed = ms per input
+//                    with --decide: the decision model's questions instead (kiln_decide), and with
+//                    --mmproj and --media a question about each media file (kiln_decide_media)
 //   text to speech   a chat-style model whose --mmproj generates audio: each run speaks --speak
 //                    (or a stock sentence) --media-calls times with the first --media file as the voice
 //                    (kiln_speak)  speed = ms per call, and audio seconds per second of work
@@ -252,6 +254,7 @@ static const char* kTexts[] = {
 int main(int argc, char** argv) {
     std::string model, out_path;
     int runs = 5, n_gen = 256, cooldown_s = 5, interval_ms = 250, threads = 0, calls = 0, media_calls = 0;
+    bool decide = false;
     std::string mmproj;
     std::string speak_text;
     std::vector<std::string> media;
@@ -273,12 +276,14 @@ int main(int argc, char** argv) {
         else if (a == "--mmproj") mmproj = next();
         else if (a == "--speak") speak_text = next();
         else if (a == "--media") media.push_back(next());
+        else if (a == "--decide") decide = true;
         else {
             fprintf(stderr, "usage: kiln-bench -m model.gguf [-o out.csv] [-r runs] [-t threads] [--cooldown s]\n"
                             "  chat models:      [-n tokens per run]                      (default 256)\n"
                             "  decision models:  [--calls questions per run]              (default 40)\n"
                             "  embedding models: [--calls texts per run]                  (default 150)\n"
                             "                    [--mmproj projector.gguf --media file]... [--media-calls per run] (default 5)\n"
+                            "                    --decide: answer the decision model's questions (and one per --media file) instead\n"
                             "  speech models:    --media clip.wav [--media clip2.wav]... [--media-calls per run] (default 5); Qwen3-ASR also --mmproj projector.gguf\n"
                             "  -o x.csv also writes x.runs.csv with one line per run\n");
             return 2;
@@ -323,21 +328,50 @@ int main(int argc, char** argv) {
     int run_no = 0;
     bool failed = false;                                  // a call failed: finish cleanly, then exit non-zero
     fprintf(stderr, "%s\n", kRunsHeader);
-    if (mi.is_decision_model) {
-        // one run = `calls` questions, cycling through the three kinds of question
+    if (mi.is_decision_model || (decide && mi.is_embedding_model)) {
+        // one run = `calls` questions, cycling through the three kinds of question. An embedding
+        // model needs yes and no described; d1-omni gets the yes / no question as before.
         if (calls <= 0) calls = 40;
         const kiln_decision_option teams[] = {{"billing", "Payments, refunds and invoices"}, {"shipping", "Delivery status and lost parcels"},
                                               {"technical", "The product does not work as expected"}};
         const kiln_decision_option levels[] = {{nullptr, "Can wait"}, {nullptr, "Today"}, {nullptr, "Blocking the customer now"}};
+        const kiln_decision_option refund[] = {{"yes", "The customer asks for their money back."},
+                                               {"no", "The customer asks for something other than a refund."}};
         const kiln_decision_question qs[] = {
-            {"wants_refund", KILN_QUESTION_NOUL, "Is the customer asking for a refund?", nullptr, 0},
+            {"wants_refund", KILN_QUESTION_NOUL, "Is the customer asking for a refund?", mi.is_decision_model ? nullptr : refund, mi.is_decision_model ? 0 : 2},
             {"team", KILN_QUESTION_CHOICE, "Which team should handle this?", teams, 3},
             {"urgency", KILN_QUESTION_SCORE, "How urgent is this?", levels, 3},
         };
-        failed = !burst(s, 5, "decide", runs, calls, run_no, peak_rss, [&](int i) {
+        bool ok = burst(s, 5, "decide", runs, calls, run_no, peak_rss, [&](int i) {
             float probs[8]; kiln_decision_answer a;
             return kiln_decide(c, kState, &qs[i % 3], probs, 8, &a) == KILN_OK ? a.prompt_tokens : -1;
         });
+        if (ok && mi.is_embedding_model && !mmproj.empty()) {
+            if (media_calls <= 0) media_calls = 5;
+            s.phase = 1;
+            const double tp = now_ms(), rss_before = rss_mb();
+            if (kiln_model_load_projector(m, mmproj.c_str(), nullptr, nullptr) != KILN_OK) {
+                fprintf(stderr, "projector: %s\n", kiln_last_error());
+                ok = false;
+            } else {
+                fprintf(stderr, "projector: load %.0f ms, +%.0f MB rss\n", now_ms() - tp, rss_mb() - rss_before);
+            }
+            s.phase = 0;
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            const kiln_decision_option kinds[] = {{"document", "A receipt, invoice or page of text."},
+                                                  {"photo", "A photo of people, animals or places."},
+                                                  {"drawing", "A simple drawing or shape."}};
+            const kiln_decision_question kind = {"kind", KILN_QUESTION_CHOICE, "What is in the picture?", kinds, 3};
+            for (const std::string& f : media) {
+                if (!ok) break;
+                ok = burst(s, 5, "decide-" + base_name(f), runs, media_calls, run_no, peak_rss, [&](int) {
+                    kiln_media item = {f.c_str(), nullptr, 0};
+                    float probs[8]; kiln_decision_answer a;
+                    return kiln_decide_media(c, nullptr, &item, 1, &kind, probs, 8, &a) == KILN_OK ? a.prompt_tokens : -1;
+                });
+            }
+        }
+        failed = !ok;
     } else if (mi.is_embedding_model) {
         // one run = `calls` notes embedded as documents; then, with a projector, each media file
         if (calls <= 0) calls = 150;

@@ -4,8 +4,12 @@
 
 Where it was run: `kiln-tests models` gives 647 passed on Linux x86 (Ryzen 5 8500G) on 2026-11-29;
 `cargo test` (12 model tests), the Kotlin host tests through Gradle (14) and the React Native JS
-tests (9) pass there too. Not run at 0.7.0: the Flutter integration test (no phone connected),
-the phones, macOS, iOS.
+tests (9) pass there too. On the Galaxy A17 5G, `kiln-bench --decide` (new) measured speed only:
+- **d1-omni:** 470-690 ms per question.
+- **EmbeddingGemma 2:** 240-300 ms in Q8, 155 ms in Q4.
+- **A picture decision:** 6-7 s.
+
+Not run at 0.7.0: the Flutter integration test, the tests on a phone, macOS, iOS.
 
 - **Embedding models answer `kiln_decide`.** EmbeddingGemma 2 (and other embedding models)
   now answer typed questions the way MediaPipe's Decision Maker does. Each option's description
@@ -25,6 +29,8 @@ the phones, macOS, iOS.
   ABI change (a new function): version 0.7.0.
   - **Bindings:** regenerated for Rust and Flutter.
   - **`decide_media` / `decideMedia`:** added to Rust, Flutter, Kotlin and React Native.
+  - **`kiln-bench --decide`:** runs the decision questions on an embedding model (and one per
+    `--media` file).
   - **CLI:** `kiln-cli -m embeddinggemma-2.gguf --mmproj mmproj.gguf --media photo.jpg --ask choice "..." -o key=description`.
 
 ## 0.6.0 (2026-11-25)

@@ -89,3 +89,30 @@ picks the cores. Prompt / generate tok/s.
 - Reading the prompt gains 25 to 50% from all eight cores. A long prompt (a document to
   summarise, a long system prompt) would gain from using all cores for the prompt and the two
   big ones for the answer; kiln has one core set for both today.
+
+## Decisions: d1-omni against EmbeddingGemma 2 (kiln 0.7.0, 2026-11-29)
+
+`kiln-bench --decide` (branch `feat/decide-embedding`): 3 runs of 40 questions each, cycling
+yes / no, choice (3 teams) and score (3 levels) about one short support ticket. kiln chose the
+2 fast cores. The models ran in the order d1, EG2 Q8, EG2 Q4, d1, EG2 Q8, with 20 s between
+them, so heat is visible in the second d1 and EG2 Q8 rows.
+
+| model | ms per question, runs 1 / 2 / 3 | tokens read per call | RSS |
+|---|---|---|---|
+| d1-omni 600M Q8_0, first | 469 / 482 / 487 | 79 | 774 MB |
+| EmbeddingGemma 2 Q8_0, first | 260 / 241 / 245 | 46 | 533 MB |
+| EmbeddingGemma 2 Q4_K_XL | 162 / 154 / 155 | 46 | 344 MB |
+| d1-omni 600M Q8_0, second | 504 / 582 / 691 | 79 | 774 MB |
+| EmbeddingGemma 2 Q8_0, second | 301 / 250 / 250 | 46 | 533 MB |
+
+What the table shows:
+- **Speed:** with three options, EmbeddingGemma 2 is about 2x faster in Q8 and 3x faster in Q4. The
+  gap grows with the number of options, because d1-omni reads every option on every call and
+  EmbeddingGemma reads only the ticket.
+- **Heat:** d1-omni slowed by about a third once the phone was warm (its second set). EmbeddingGemma
+  did not. The first EmbeddingGemma call of each set includes embedding the options (up to 690 ms).
+
+**Pictures are slow here.** A question about a picture (`kiln_decide_media`, 85 tokens per image)
+takes 5.8 to 7.2 s, almost all of it in the image encoder. The projector adds 564 MB.
+A picture decision on this phone is something to run in the background, not while the user waits.
+

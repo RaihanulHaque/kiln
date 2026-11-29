@@ -82,6 +82,16 @@ Notes:
   - On a text state, kiln uses the classification prompt for nomic-embed-text too
     (`classification: `). Other models get no prompt and no prior. Only EmbeddingGemma 2 was measured.
 
+## On a phone (Galaxy A17 5G, 2 fast cores)
+
+`kiln-bench --decide` with three short questions about one support ticket gives these times per question:
+- **d1-omni Q8_0:** 470-490 ms on a cool phone, up to 690 ms warm.
+- **EmbeddingGemma 2 Q8_0:** 240-300 ms.
+- **EmbeddingGemma 2 Q4_K_XL:** 155-162 ms, in 344 MB instead of 774 MB.
+
+A question about a picture takes 6-7 s there (the image encoder), so on such a phone picture
+decisions belong in the background. `docs/devices/galaxy-a17-5g.md` has the table.
+
 ## Where it was run
 
 - **C tests:** `kiln-tests models` (647 passed) on Linux x86. They cover choice, yes / no, score,
@@ -90,4 +100,5 @@ Notes:
   - Rust: `cargo test`.
   - Kotlin: host tests through Gradle (JDK 17).
   - React Native: the JS layer, `npm test`.
-- **Not run:** the Flutter integration test (no phone connected), the phones, macOS and iOS.
+- **Phone:** speed only, with `kiln-bench --decide` on the Galaxy A17 5G. Neither the tests nor accuracy were run there.
+- **Not run:** the Flutter integration test, the Pixel 8, macOS and iOS.
