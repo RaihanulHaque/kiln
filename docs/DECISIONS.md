@@ -82,6 +82,20 @@ Notes:
   - On a text state, kiln uses the classification prompt for nomic-embed-text too
     (`classification: `). Other models get no prompt and no prior. Only EmbeddingGemma 2 was measured.
 
+## Q4 against Q8
+
+The same run through `kiln_decide` with `embeddinggemma-2-UD-Q4_K_XL.gguf` (176 MB) instead of Q8_0 (310 MB). The projector was Q8_0 in both.
+
+| task | Q8_0 | Q4_K_XL |
+|---|---|---|
+| AG News | 71.8% | 73.5% |
+| SST-2 | 83.6% | 83.1% |
+| Banking77 | 88.3% | 86.3% |
+| Yelp | 61.4% | 60.6% |
+| Oxford-IIIT Pet (photos) | 90.0% | 86.8% |
+
+On text the two are within about 2 points, which is near chance over 800 to 1000 questions. On photos, Q4 is 3 points lower. On the A17 Q4 takes 155 ms per question against 245 ms, in 344 MB against 533 MB.
+
 ## Examples per answer (tested, not in kiln yet)
 
 In `experiments/decide/`, each option was also given 8 labelled examples: its vector became the mean of the examples' vectors plus its description's. The examples came from outside the test samples. Accuracy rose on every set but one:
