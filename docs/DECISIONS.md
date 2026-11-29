@@ -82,6 +82,20 @@ Notes:
   - On a text state, kiln uses the classification prompt for nomic-embed-text too
     (`classification: `). Other models get no prompt and no prior. Only EmbeddingGemma 2 was measured.
 
+## Examples per answer (tested, not in kiln yet)
+
+In `experiments/decide/`, each option was also given 8 labelled examples: its vector became the mean of the examples' vectors plus its description's. The examples came from outside the test samples. Accuracy rose on every set but one:
+
+| task | descriptions only (kiln today) | + 8 examples per option |
+|---|---|---|
+| Banking77, customer intent | 88.3% | 92.9% |
+| AG News, news topic | 71.8% | 83.8% (sentence-similarity prompt) |
+| Oxford-IIIT Pet, breed from a photo | 90.0% | 93.0% |
+| Yelp, stars | 61.4% | 62.6% |
+| SST-2, positive? | 83.6% | 82.6% (no gain) |
+
+A temperature fitted on the same examples also fixed most of the calibration error. `kiln_decide` takes no examples yet. Adding them needs a new field in the question (an ABI change). It is the next step.
+
 ## On a phone (Galaxy A17 5G, 2 fast cores)
 
 `kiln-bench --decide` with three short questions about one support ticket gives these times per question:
