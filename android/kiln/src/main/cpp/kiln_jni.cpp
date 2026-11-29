@@ -413,6 +413,35 @@ JNI(void, decide)(JNIEnv* env, jclass, jlong c, jbyteArray state, jbyteArray id,
     put(env, answer, {(double)a.n_probs, (double)a.best, a.value, a.confidence, (double)a.prompt_tokens, a.ms});
 }
 
+// kiln_decide_media: decide's question and answer, embedMedia's media.
+JNI(void, decideMedia)(JNIEnv* env, jclass, jlong c, jbyteArray text, jobjectArray paths, jobjectArray datas, jbyteArray id, jint type,
+                       jbyteArray instructions, jobjectArray keys, jobjectArray descriptions, jfloatArray probs, jdoubleArray answer) {
+    Utf8 t(env, text), qid(env, id), ins(env, instructions);
+    const jsize n_media = env->GetArrayLength(paths);
+    if (env->GetArrayLength(datas) != n_media) { throw_arg(env, "paths and datas differ in length"); return; }
+    std::vector<MediaItem> items;
+    items.reserve((size_t)n_media);
+    for (jsize i = 0; i < n_media; ++i) {
+        auto p = static_cast<jbyteArray>(env->GetObjectArrayElement(paths, i));
+        auto d = static_cast<jbyteArray>(env->GetObjectArrayElement(datas, i));
+        items.emplace_back(env, p, d);
+        if (p) env->DeleteLocalRef(p);
+        if (d) env->DeleteLocalRef(d);
+    }
+    std::vector<kiln_media> raw;
+    for (auto& m : items) raw.push_back(*m.get());
+    std::vector<Utf8> k = utf8_list(env, keys), d = utf8_list(env, descriptions);
+    std::vector<kiln_decision_option> opts;
+    for (size_t i = 0; i < k.size(); ++i) opts.push_back({k[i].c(), i < d.size() ? d[i].c() : nullptr});
+    const kiln_decision_question q = {qid.c(), (kiln_question_type)type, ins.c(), opts.empty() ? nullptr : opts.data(), (int32_t)opts.size()};
+    const jsize cap = env->GetArrayLength(probs);
+    std::vector<float> p((size_t)cap);
+    kiln_decision_answer a{};
+    if (fail(env, kiln_decide_media(handle<kiln_context>(c), t.c(), raw.data(), (int32_t)raw.size(), &q, p.data(), cap, &a))) return;
+    env->SetFloatArrayRegion(probs, 0, std::min<jsize>(cap, std::max(a.n_probs, 0)), p.data());
+    put(env, answer, {(double)a.n_probs, (double)a.best, a.value, a.confidence, (double)a.prompt_tokens, a.ms});
+}
+
 // Writes the vector to out; returns how many numbers were written.
 JNI(jint, embed)(JNIEnv* env, jclass, jlong c, jbyteArray text, jint kind, jbyteArray title, jint dims, jboolean normalize,
                  jfloatArray out, jdoubleArray stats) {

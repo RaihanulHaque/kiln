@@ -194,7 +194,10 @@ the number falls as the chip heats; kiln lets the app see that instead of hiding
 **Decision models answer without generating.** A model such as LFM2 d1-omni reads a state and
 a typed question (yes / no, pick one, rate on a scale) and returns a probability per option in
 one forward pass. `kiln_decide` runs it; `kiln_model_info.is_decision_model` says when to use
-it. Text state only for now, and C API only (not yet in the Flutter plugin).
+it. An embedding model such as EmbeddingGemma 2 answers the same call by matching the state with
+each option's description: less accurate on general questions, but 3x to 120x faster, and with
+its projector it decides about photos and audio too (`kiln_decide_media`). `docs/DECISIONS.md`
+compares the two.
 
 ```c
 kiln_decision_option teams[] = {{"billing", "Payments and refunds"}, {"shipping", "Delivery problems"}};

@@ -127,8 +127,25 @@ impl<'m> Context<'m> {
     }
 
     /// Decision models: the probability of each answer to one typed question about `state`.
+    /// Embedding models answer too, by matching `state` with each option's description
+    /// (see `kiln_decide` in kiln.h); they need a state, and descriptions for yes and no.
     pub fn decide(&mut self, state: Option<&str>, question: &Question) -> Result<Decision> {
+        self.decide_with(state, &[], question)
+    }
+
+    /// Embedding models with a projector: [`Context::decide`] with images and / or audio as the
+    /// state, and optional text placed as in [`Context::embed_media`].
+    pub fn decide_media(&mut self, text: Option<&str>, media: &[Media<'_>], question: &Question) -> Result<Decision> {
+        if media.is_empty() {
+            return Err(Error::new(Status::InvalidArg, "no media; use decide for text alone"));
+        }
+        self.decide_with(text, media, question)
+    }
+
+    fn decide_with(&mut self, state: Option<&str>, media: &[Media<'_>], question: &Question) -> Result<Decision> {
         let state = opt_cstring(state)?;
+        let keep = media.iter().map(RawMedia::new).collect::<Result<Vec<_>>>()?;
+        let raw: Vec<sys::kiln_media> = keep.iter().map(|m| m.raw).collect();
         let id = cstring(&question.id)?;
         let instructions = cstring(&question.instructions)?;
         let keys = question.options.iter().map(|o| cstring(&o.key)).collect::<Result<Vec<_>>>()?;
@@ -155,14 +172,20 @@ impl<'m> Context<'m> {
         let mut probs = vec![0f32; options.len().max(2)];
         let mut ans: sys::kiln_decision_answer = unsafe { std::mem::zeroed() };
         check(unsafe {
-            sys::kiln_decide(
-                self.ptr.as_ptr(),
-                opt_ptr(&state),
-                &q,
-                probs.as_mut_ptr(),
-                probs.len() as i32,
-                &mut ans,
-            )
+            if raw.is_empty() {
+                sys::kiln_decide(self.ptr.as_ptr(), opt_ptr(&state), &q, probs.as_mut_ptr(), probs.len() as i32, &mut ans)
+            } else {
+                sys::kiln_decide_media(
+                    self.ptr.as_ptr(),
+                    opt_ptr(&state),
+                    raw.as_ptr(),
+                    raw.len() as i32,
+                    &q,
+                    probs.as_mut_ptr(),
+                    probs.len() as i32,
+                    &mut ans,
+                )
+            }
         })?;
         probs.truncate(ans.n_probs.max(0) as usize);
         Ok(Decision {

@@ -28,7 +28,7 @@ CLI and benchmark tools, and a Flutter plugin. Targets are Android, iOS and desk
 git submodule update --init --recursive      # CMake also does this if the submodule is empty
 cmake --preset host && cmake --build --preset host -j
 scripts/fetch_models.sh --media --speech --ocr   # test GGUFs into models/ (~1.7 GB, plus 0.9 GB of image / audio encoders, 1.9 GB for the speech models, 16 MB for OCR)
-./build/host/kiln-tests models               # 603 checks at 0.6.0 (35 of them OCR); without --media the image / audio tests are skipped
+./build/host/kiln-tests models               # 647 checks at 0.7.0 (35 of them OCR); without --media the image / audio tests are skipped
 ./build/host/kiln-cli -m models/<file>.gguf --chat
 ```
 
@@ -73,6 +73,12 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   placeholder user message, because some templates (Qwen3.5) refuse a conversation without one.
 - **Qwen3.5 0.8B rarely stops thinking by itself.** Use `max_reasoning_tokens`. The repeat
   penalty makes the answer loop more often.
+- **`kiln_decide` on an embedding model is not a port of anything** (`embedding_decision.h`).
+  It follows MediaPipe's description of its Decision Maker: options embedded once, whitened,
+  minus an empty-state prior, then a softmax. Its reference is the numpy recipe in
+  `experiments/decide/`: `check_c.py` runs the C path and must give the same accuracy as
+  `score.py` to the decimal (AG News 71.8%, SST-2 83.6%, Banking77 88.3%, Yelp 61.4%, Pets 90.0%).
+  The temperatures are fixed guesses from those sets, not calibrated per question.
 - **Decision models (`kiln_decide`) are a port of llama.cpp's server code**, which the library
   does not contain. To check a change, build `llama-server` from the submodule and compare
   `/v1/systemone` one question per request; the probabilities should match to six decimals.
@@ -204,7 +210,18 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   reproduces the table (KL divergence from F16 on the host, kiln-bench on the phone).
 - `third_party/llama.cpp` has its own `CLAUDE.md`/`AGENTS.md`; those are for that project, not this one.
 
-## Not yet verified (as of 0.6.0)
+## Not yet verified (as of 0.7.0)
+
+0.7.0 (decisions with an embedding model, `kiln_decide_media`): `kiln-tests models` gives 647
+passed on Linux x86 on 2026-11-29, with `cargo test`, the Kotlin host tests (Gradle, JDK 17) and
+the React Native JS tests. Still open:
+
+- The Flutter integration test (the new decide tests were written, not run: no phone), the
+  phones, macOS, iOS.
+- Calibration: one temperature per kind of state; labelled examples per option would fit it
+  (`docs/DECISIONS.md`). Only EmbeddingGemma 2 was measured.
+
+## Earlier (0.6.0)
 
 0.6.0 (text recognition, `kiln_ocr` with OCRia-nano-1; llama.cpp 1.0.0; LFM3): `kiln-tests models`
 gives 603 passed on Linux x86, the Galaxy A17 5G and macOS (M4 Pro) on 2026-11-25. The Flutter

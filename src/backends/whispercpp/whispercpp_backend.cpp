@@ -144,7 +144,7 @@ public:
     kiln_status generate(const kiln::RenderedPrompt&, const kiln_sampling_params&, kiln_token_cb, void*, kiln_gen_stats*) override {
         return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "speech models do not generate text; use kiln_transcribe");
     }
-    kiln_status decide(const char*, const kiln_decision_question&, float*, int32_t, kiln_decision_answer&) override {
+    kiln_status decide(const char*, const kiln_media*, int32_t, const kiln_decision_question&, float*, int32_t, kiln_decision_answer&) override {
         return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "not a decision model");
     }
     kiln_status embed(const char*, const kiln_media*, int32_t, const kiln_embed_options&, float*, int32_t, kiln_embed_stats&) override {

@@ -150,7 +150,22 @@ kiln_status kiln_decide(kiln_context* c, const char* state, const kiln_decision_
     if (q->n_options < 0 || (q->n_options > 0 && !q->options)) return set_error(KILN_ERR_INVALID_ARG, "bad options");
     kiln_decision_answer a{};
     CallScope call(*c->impl);
-    kiln_status s = c->impl->decide(state, *q, probs, probs_cap, a);
+    kiln_status s = c->impl->decide(state, nullptr, 0, *q, probs, probs_cap, a);
+    if (answer) *answer = a;
+    return s;
+}
+
+kiln_status kiln_decide_media(kiln_context* c, const char* text, const kiln_media* media, int32_t n_media,
+                              const kiln_decision_question* q, float* probs, int32_t probs_cap, kiln_decision_answer* answer) {
+    if (!c || !q || !probs) return set_error(KILN_ERR_INVALID_ARG, "null handle/question/probs");
+    if (!q->instructions || !q->id) return set_error(KILN_ERR_INVALID_ARG, "question id/instructions is null");
+    if (q->n_options < 0 || (q->n_options > 0 && !q->options)) return set_error(KILN_ERR_INVALID_ARG, "bad options");
+    if (n_media <= 0 || !media) return set_error(KILN_ERR_INVALID_ARG, "no media; use kiln_decide for text alone");
+    for (int32_t i = 0; i < n_media; ++i)
+        if (!media[i].path && (!media[i].data || media[i].size == 0)) return set_error(KILN_ERR_INVALID_ARG, "media item without path or data");
+    kiln_decision_answer a{};
+    CallScope call(*c->impl);
+    kiln_status s = c->impl->decide(text, media, n_media, *q, probs, probs_cap, a);
     if (answer) *answer = a;
     return s;
 }

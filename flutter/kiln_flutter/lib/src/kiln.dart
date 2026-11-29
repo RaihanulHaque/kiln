@@ -253,6 +253,11 @@ class KilnContext {
   /// Ask a decision model one typed question about [state] (the text the question is about).
   /// The model does not write text: it returns a probability per option in one forward pass.
   ///
+  /// An embedding model answers too: it matches [state] with each option's description, so
+  /// write descriptions as full phrases, and give a yes/no question both meanings
+  /// (`KilnOption('yes', ...)`, `KilnOption('no', ...)`). Its options are embedded on the first
+  /// call with a question and kept; later calls only read the state. See [decideMedia] for photos.
+  ///
   /// ```dart
   /// final d = await ctx.decide(
   ///   KilnQuestion.choice('Which team should handle this?',
@@ -261,9 +266,40 @@ class KilnContext {
   /// print(d.bestKey);   // shipping
   /// ```
   ///
-  /// Throws a [KilnException] with `KILN_ERR_NOT_SUPPORTED` when the model is not a decision
-  /// model; check [KilnModelInfo.isDecisionModel].
-  Future<KilnDecision> decide(KilnQuestion question, {String? state}) async {
+  /// Throws a [KilnException] with `KILN_ERR_NOT_SUPPORTED` when the model is neither a
+  /// decision nor an embedding model; check [KilnModelInfo.isDecisionModel] and
+  /// [KilnModelInfo.isEmbeddingModel].
+  Future<KilnDecision> decide(KilnQuestion question, {String? state}) =>
+      _decide(question, state, const []);
+
+  /// Like [decide], with images or audio as what the question is about. Embedding models only,
+  /// after [KilnModel.loadProjector]; [text] is optional and placed as in [embedMedia].
+  ///
+  /// ```dart
+  /// await model.loadProjector('/path/to/mmproj.gguf');
+  /// final d = await ctx.decideMedia(
+  ///   KilnQuestion.choice('What is in the photo?',
+  ///       [KilnOption('receipt', 'A receipt or invoice with prices'), KilnOption('other', 'A photo of people or places')]),
+  ///   [KilnMedia.file('/path/to/photo.jpg')]);
+  /// ```
+  Future<KilnDecision> decideMedia(
+    KilnQuestion question,
+    List<KilnMedia> media, {
+    String? text,
+  }) {
+    if (media.isEmpty) {
+      throw ArgumentError(
+        'decideMedia needs at least one media item; use decide() for text alone',
+      );
+    }
+    return _decide(question, text, media);
+  }
+
+  Future<KilnDecision> _decide(
+    KilnQuestion question,
+    String? state,
+    List<KilnMedia> media,
+  ) async {
     if (_busy) {
       throw StateError(
         'kiln: context is busy; await the previous generation or cancel it',
@@ -274,6 +310,7 @@ class KilnContext {
         'context': _handle,
         'question': question.toMap(),
         'state': state,
+        'media': [for (final m in media) m.toMap()],
       }),
     );
   }
@@ -532,10 +569,9 @@ class KilnContext {
         'longSide': longSide,
         'minConfidence': minConfidence,
       });
-      return KilnOcrResult(
-        [for (final l in r['lines'] as List) KilnOcrLine.fromMap(l as Map)],
-        KilnOcrStats.fromMap(r['stats'] as Map),
-      );
+      return KilnOcrResult([
+        for (final l in r['lines'] as List) KilnOcrLine.fromMap(l as Map),
+      ], KilnOcrStats.fromMap(r['stats'] as Map));
     } finally {
       _busy = false;
     }

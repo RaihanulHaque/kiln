@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+Where it was run: `kiln-tests models` gives 647 passed on Linux x86 (Ryzen 5 8500G) on 2026-11-29;
+`cargo test` (12 model tests), the Kotlin host tests through Gradle (14) and the React Native JS
+tests (9) pass there too. Not run at 0.7.0: the Flutter integration test (no phone connected),
+the phones, macOS, iOS.
+
+- **Embedding models answer `kiln_decide`.** EmbeddingGemma 2 (and other embedding models)
+  now answer typed questions the way MediaPipe's Decision Maker does. Each option's description
+  is embedded once per question and kept in the context (the last 8 questions); each call embeds
+  only the state and picks the closest option. Two corrections are applied for a text state:
+  whitening and an empty-state prior. Against d1-omni on four public sets (`docs/DECISIONS.md`):
+  - **Accuracy:** lower on topic and sentiment (AG News 71.8 vs 88.0%, SST-2 83.6 vs 89.1%),
+    level or better on many options and on ratings (Banking77 88.3 vs 85.3%, Yelp 61.4 vs 60.4%).
+  - **Speed:** 3x to 120x faster, since a call reads the state only (15 ms with 77 options against
+    1.8 s).
+  - **Probabilities:** less well calibrated.
+  - **Options:** matched by their description (the instructions are not read), so a yes / no
+    question needs a description for both answers.
+- **`kiln_decide_media`: decisions about images and audio.** With the projector loaded, the state
+  can be a photo or a clip, with optional text. 90.0% on the 37 breeds of Oxford-IIIT Pet, 0.54 s
+  per photo on the Ryzen. d1-omni returns `KILN_ERR_NOT_SUPPORTED` (it reads text only).
+  ABI change (a new function): version 0.7.0.
+  - **Bindings:** regenerated for Rust and Flutter.
+  - **`decide_media` / `decideMedia`:** added to Rust, Flutter, Kotlin and React Native.
+  - **CLI:** `kiln-cli -m embeddinggemma-2.gguf --mmproj mmproj.gguf --media photo.jpg --ask choice "..." -o key=description`.
+
 ## 0.6.0 (2026-11-25)
 
 Released as `kiln_flutter` 0.6.0 on pub.dev. Where it was run: `kiln-tests models` gives 603

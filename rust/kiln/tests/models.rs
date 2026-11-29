@@ -367,6 +367,23 @@ fn image_embeddings_from_file_and_bytes() {
         )
         .unwrap();
     assert!(mixed.stats.tokens > red.stats.tokens);
+
+    // an embedding model as a decision model: text, then an image
+    let shape = Question {
+        id: "shape".into(),
+        kind: QuestionType::Choice,
+        instructions: "Which shape is it?".into(),
+        options: vec![
+            DecisionOption { key: "circle".into(), description: Some("A red circle.".into()) },
+            DecisionOption { key: "square".into(), description: Some("A blue square.".into()) },
+        ],
+    };
+    let t = ctx.decide(Some("a round red disc"), &shape).unwrap();
+    assert_eq!(t.best, 0, "{:?}", t.probs);
+    let d = ctx.decide_media(None, &[Media::path(&blue_path)], &shape).unwrap();
+    assert_eq!(d.best, 1, "{:?}", d.probs);
+    assert!((d.probs.iter().sum::<f32>() - 1.0).abs() < 1e-3 && d.prompt_tokens > 0);
+    assert!(ctx.decide_media(None, &[], &shape).is_err());
 }
 
 fn transcribe_train_clip(file: &str, expect_lang: &str) {

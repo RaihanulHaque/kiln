@@ -59,7 +59,8 @@ public:
     }
     void begin_call() { call_.store(++calls_); }
     void end_call() { call_.store(0); }
-    virtual kiln_status decide(const char* state, const kiln_decision_question& q,
+    // media: images / audio as (part of) the state, for kiln_decide_media; n_media 0 for kiln_decide
+    virtual kiln_status decide(const char* state, const kiln_media* media, int32_t n_media, const kiln_decision_question& q,
                                float* probs, int32_t probs_cap, kiln_decision_answer& out) = 0;
     // text may be null when media are given
     virtual kiln_status embed(const char* text, const kiln_media* media, int32_t n_media, const kiln_embed_options& o,
