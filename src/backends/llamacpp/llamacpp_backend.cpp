@@ -3,6 +3,7 @@
 #include "decision.h"
 #include "embedding.h"
 #include "embedding_decision.h"
+#include "locator.h"
 #include "transcript_filter.h"
 #include "../../probe/fast_cores.h"
 #include "reasoning_splitter.h"
@@ -20,6 +21,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -116,6 +118,7 @@ public:
           partial_state_(llama_model_is_recurrent(model) || llama_model_is_hybrid(model)) {}
     ~LlamaContext() override {
         if (gen_) mtmd_helper_gen_audio_free(gen_);
+        if (locate_ctx_) { if (tp_) llama_detach_threadpool(locate_ctx_); llama_free(locate_ctx_); }
         if (tts_ctx_) { if (tp_) llama_detach_threadpool(tts_ctx_); llama_free(tts_ctx_); }
         if (ctx_) { if (tp_) llama_detach_threadpool(ctx_); llama_free(ctx_); }
         if (tp_) ggml_threadpool_free(tp_);
@@ -125,12 +128,16 @@ public:
     llama_context*    ctx_ = nullptr;
     ggml_threadpool_t tp_  = nullptr;
     int               n_batch_ = 512;
-    llama_context*    tts_ctx_ = nullptr;   // for kiln_speak: needs embeddings on, made on first use, shares tp_
-    mtmd_helper_gen_audio* gen_ = nullptr;  // kiln_speak's helper, kept between calls (making one copies the token table)
+    int               n_threads_ = 4;
+    llama_context*    tts_ctx_ = nullptr;    // for kiln_speak: needs embeddings on, made on first use, shares tp_
+    llama_context*    locate_ctx_ = nullptr; // for kiln_locate: pooling=NONE for per-patch embeddings, shares tp_
+    mtmd_helper_gen_audio* gen_ = nullptr;   // kiln_speak's helper, kept between calls (making one copies the token table)
     const kiln::DecisionHead* decision_ = nullptr;   // owned by the model; set for decision models
     const kiln::EmbeddingHead* embedding_ = nullptr; // owned by the model; set for embedding models
     const kiln::MediaProjector* media_ = nullptr;    // owned by the model; holds encoders once a projector is loaded
+    const kiln::LocatorHead* locator_ = nullptr;     // owned by the model; Dual-Tap box head for kiln_locate
     kiln::EmbeddingDecisionCache decision_cache_;    // kiln_decide on an embedding model: option vectors of recent questions
+    std::unordered_map<std::string, std::vector<float>> locate_q_cache_; // cached query vectors for kiln_locate
 
     static bool abort_cb(void* user) { return static_cast<LlamaContext*>(user)->cancelled(); }
 
@@ -156,6 +163,212 @@ public:
                       float* out, int32_t out_cap, kiln_embed_stats& stats) override {
         if (!embedding_ || !embedding_->is_embedding_model()) return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "not an embedding model");
         return embedding_->embed(ctx_, *media_, text, media, n_media, o, out, out_cap, stats);
+    }
+
+    kiln_status locate(const kiln_media& image, const char* const* queries, int32_t n_queries,
+                       const kiln_locate_options& o, kiln_box* out_boxes, int32_t out_cap,
+                       int32_t& n_boxes, kiln_locate_stats& st) override {
+        const auto t_all = clock_t_::now();
+        if (!embedding_ || !embedding_->is_embedding_model())
+            return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "kiln_locate requires an embedding model");
+        if (!locator_ || !locator_->loaded())
+            return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "no locator head loaded; call kiln_model_load_locator first");
+        if (!media_ || !media_->ctx())
+            return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "no projector loaded; call kiln_model_load_projector first");
+
+        const int32_t d_pre  = llama_model_n_embd_inp(model_);
+        const int32_t d_post = embedding_->n_embd();
+        if (d_pre != locator_->d_pre() || d_post != locator_->d_post())
+            return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "locator head dimensions do not match this model");
+
+        // 1. Lazily create the unpooled context (pooling=NONE) for per-patch embeddings
+        if (!locate_ctx_) {
+            llama_context_params cp = llama_context_default_params();
+            cp.n_ctx           = 1024;
+            cp.n_batch         = 1024;
+            cp.n_ubatch        = 1024;
+            cp.n_threads       = n_threads_;
+            cp.n_threads_batch = n_threads_;
+            cp.embeddings      = true;
+            cp.pooling_type    = LLAMA_POOLING_TYPE_NONE;
+            cp.abort_callback      = LlamaContext::abort_cb;
+            cp.abort_callback_data = this;
+            locate_ctx_ = llama_init_from_model(model_, cp);
+            if (!locate_ctx_)
+                return kiln::set_error(KILN_ERR_OUT_OF_MEMORY, "could not create locator context");
+            if (tp_) llama_attach_threadpool(locate_ctx_, tp_, tp_);
+        }
+
+        // 2. Embed & cache background + query text vectors using the pooled embedding context
+        auto get_query_vec = [&](const std::string& raw_q, const float*& ptr) -> kiln_status {
+            const std::string full = embedding_->doc_prefix() + raw_q;
+            auto it = locate_q_cache_.find(full);
+            if (it != locate_q_cache_.end()) { ptr = it->second.data(); return KILN_OK; }
+            if (locate_q_cache_.size() >= 128) locate_q_cache_.clear();
+            std::vector<float> vec((size_t)d_post);
+            kiln_embed_stats dummy{};
+            kiln_status s = embedding_->vector_of(ctx_, *media_, full, nullptr, 0, vec.data(), dummy);
+            if (s != KILN_OK) return s;
+            auto [ins, _] = locate_q_cache_.emplace(full, std::move(vec));
+            ptr = ins->second.data();
+            return KILN_OK;
+        };
+
+        const float* bg_ptr = nullptr;
+        if (kiln_status s = get_query_vec("background", bg_ptr); s != KILN_OK) return s;
+
+        std::vector<float> q_vecs((size_t)n_queries * d_post);
+        for (int32_t i = 0; i < n_queries; ++i) {
+            if (cancelled()) return kiln::set_error(KILN_ERR_CANCELLED, "cancelled");
+            const float* qp = nullptr;
+            if (kiln_status s = get_query_vec(queries[i], qp); s != KILN_OK) return s;
+            std::memcpy(q_vecs.data() + (size_t)i * d_post, qp, (size_t)d_post * sizeof(float));
+        }
+
+        // 3. Encode the image (pre-LM vision + post-LM unpooled patches)
+        const auto t_enc = clock_t_::now();
+        std::vector<float> pre_n, post_n;
+        int32_t nt_img = 0, img_w = 0, img_h = 0;
+        {
+            std::lock_guard<std::mutex> lock(media_->mutex());
+            mtmd_context* mctx = media_->ctx();
+            if (!mctx || !mtmd_support_vision(mctx))
+                return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "the loaded projector does not take images");
+
+            kiln::MediaProjector::Bitmaps bmps;
+            if (kiln_status s = media_->read(&image, 1, bmps); s != KILN_OK) return s;
+            if (mtmd_bitmap_is_audio(bmps.v[0]))
+                return kiln::set_error(KILN_ERR_INVALID_ARG, "kiln_locate requires an image, not audio");
+            img_w = (int32_t)mtmd_bitmap_get_nx(bmps.v[0]);
+            img_h = (int32_t)mtmd_bitmap_get_ny(bmps.v[0]);
+
+            mtmd_input_chunks* chunks = mtmd_input_chunks_init();
+            const std::string marker = mtmd_default_marker();
+            mtmd_input_text in{marker.c_str(), marker.size(), true, true};
+            if (mtmd_tokenize(mctx, chunks, &in, bmps.v.data(), 1) != 0) {
+                mtmd_input_chunks_free(chunks);
+                return kiln::set_error(KILN_ERR_BACKEND, "mtmd_tokenize failed for image");
+            }
+
+            const bool use_mrope = mtmd_decode_use_mrope(mctx);
+            llama_batch_ext* batch = llama_batch_ext_init(locate_ctx_);
+            std::vector<std::vector<float>> encoded_chunks;
+            llama_pos pos = 0;
+            int32_t total_added = 0;
+            int32_t img_start_idx = -1;
+            const uint32_t max_ctx = llama_n_ctx(locate_ctx_);
+
+            kiln::AffinityScope aff(media_->cpu_mask());
+            for (size_t ci = 0; ci < mtmd_input_chunks_size(chunks); ++ci) {
+                if (cancelled()) {
+                    llama_batch_ext_free(batch);
+                    mtmd_input_chunks_free(chunks);
+                    return kiln::set_error(KILN_ERR_CANCELLED, "cancelled");
+                }
+                const mtmd_input_chunk* chunk = mtmd_input_chunks_get(chunks, ci);
+                if (mtmd_input_chunk_get_type(chunk) == MTMD_INPUT_CHUNK_TYPE_TEXT) {
+                    size_t nt = 0;
+                    const llama_token* toks = mtmd_input_chunk_get_tokens_text(chunk, &nt);
+                    if ((uint32_t)(total_added + nt) > max_ctx) {
+                        llama_batch_ext_free(batch);
+                        mtmd_input_chunks_free(chunks);
+                        return kiln::set_error(KILN_ERR_CONTEXT_FULL, "image exceeds locator context");
+                    }
+                    for (size_t i = 0; i < nt; ++i) {
+                        int32_t idx = llama_batch_ext_add_token(batch, 0, toks[i]);
+                        llama_batch_ext_set_pos(batch, idx, &pos);
+                        llama_batch_ext_set_output_embd(batch, idx, true);
+                        ++pos; ++total_added;
+                    }
+                    continue;
+                }
+                if (mtmd_encode_chunk(mctx, chunk) != 0) {
+                    llama_batch_ext_free(batch);
+                    mtmd_input_chunks_free(chunks);
+                    return kiln::set_error(KILN_ERR_BACKEND, "mtmd_encode_chunk failed");
+                }
+                const size_t nt = mtmd_input_chunk_get_n_tokens(chunk);
+                if ((uint32_t)(total_added + nt) > max_ctx) {
+                    llama_batch_ext_free(batch);
+                    mtmd_input_chunks_free(chunks);
+                    return kiln::set_error(KILN_ERR_CONTEXT_FULL, "image (" + std::to_string(nt) + " tok) exceeds locator context (" + std::to_string(max_ctx) + ")");
+                }
+                const float* embd = mtmd_get_output_embd(mctx);
+                encoded_chunks.emplace_back(embd, embd + nt * d_pre);
+                pre_n.assign(embd, embd + nt * d_pre);
+                const float* rows = encoded_chunks.back().data();
+                const mtmd_image_tokens* img_toks = mtmd_input_chunk_get_tokens_image(chunk);
+                img_start_idx = total_added;
+                nt_img = (int32_t)nt;
+
+                const llama_pos pos_0 = pos;
+                for (size_t i = 0; i < nt; ++i) {
+                    int32_t idx = llama_batch_ext_add_embd(batch, 0, llama_embd{rows + i * d_pre, 1, (size_t)d_pre});
+                    const llama_pos p = pos_0 + (llama_pos)i;
+                    llama_pos pos4[4] = {p, p, p, p};
+                    if (use_mrope && img_toks) {
+                        const mtmd_decoder_pos rel = mtmd_image_tokens_get_decoder_pos(img_toks, pos_0, i);
+                        pos4[0] = (llama_pos)rel.t; pos4[1] = (llama_pos)rel.y;
+                        pos4[2] = (llama_pos)rel.x; pos4[3] = (llama_pos)rel.z;
+                    }
+                    llama_batch_ext_set_pos(batch, idx, pos4);
+                    llama_batch_ext_set_output_embd(batch, idx, true);
+                    ++total_added;
+                }
+                pos += (llama_pos)mtmd_input_chunk_get_n_pos(chunk);
+            }
+
+            llama_memory_clear(llama_get_memory(locate_ctx_), true);
+            const int rc = llama_process(locate_ctx_, LLAMA_PROCESS_TYPE_DECODE, batch);
+            llama_batch_ext_free(batch);
+            mtmd_input_chunks_free(chunks);
+            if (rc != 0)
+                return cancelled() ? kiln::set_error(KILN_ERR_CANCELLED, "cancelled")
+                                   : kiln::set_error(KILN_ERR_BACKEND, "llama_process failed during kiln_locate");
+            if (img_start_idx < 0 || nt_img <= 0)
+                return kiln::set_error(KILN_ERR_BACKEND, "no image tokens produced");
+
+            post_n.resize((size_t)nt_img * d_post);
+            for (int32_t i = 0; i < nt_img; ++i) {
+                const float* e = llama_get_embeddings_ith(locate_ctx_, img_start_idx + i);
+                if (!e) return kiln::set_error(KILN_ERR_BACKEND, "missing unpooled patch embedding");
+                std::memcpy(post_n.data() + (size_t)i * d_post, e, (size_t)d_post * sizeof(float));
+            }
+        }
+        st.encode_ms = ms_since(t_enc);
+
+        // L2-normalize each pre-LM and post-LM patch vector (removes sink-token spikes)
+        auto l2_norm_rows = [](float* buf, int32_t rows, int32_t dim) {
+            for (int32_t r = 0; r < rows; ++r) {
+                float* v = buf + (size_t)r * dim;
+                float s2 = 0.0f;
+                for (int32_t d = 0; d < dim; ++d) s2 += v[d] * v[d];
+                const float inv = s2 > 1e-12f ? 1.0f / std::sqrt(s2) : 0.0f;
+                for (int32_t d = 0; d < dim; ++d) v[d] *= inv;
+            }
+        };
+        l2_norm_rows(pre_n.data(),  nt_img, d_pre);
+        l2_norm_rows(post_n.data(), nt_img, d_post);
+
+        int32_t nx = 1, ny = 1;
+        kiln::LocatorHead::factor_grid(nt_img, img_w, img_h, nx, ny);
+        st.image_width  = img_w;
+        st.image_height = img_h;
+        st.grid_w       = nx;
+        st.grid_h       = ny;
+        st.media_tokens = nt_img;
+
+        // 4. Run DualTapBoxHeadV2 + NMS in pure ggml
+        const auto t_head = clock_t_::now();
+        int32_t total_found = 0;
+        kiln_status s = locator_->predict(pre_n.data(), post_n.data(), nx, ny,
+                                          q_vecs.data(), bg_ptr, n_queries,
+                                          n_threads_, tp_, o,
+                                          out_boxes, out_cap, n_boxes, total_found);
+        st.head_ms     = ms_since(t_head);
+        st.boxes_found = total_found;
+        st.ms          = ms_since(t_all);
+        return s;
     }
 
     kiln_status generate(const kiln::RenderedPrompt& in, const kiln_sampling_params& sp,
@@ -745,9 +958,11 @@ public:
         c->ctx_ = llama_init_from_model(model_, cp);
         if (!c->ctx_) return kiln::set_error(KILN_ERR_OUT_OF_MEMORY, "llama_init_from_model failed (n_ctx=" + std::to_string(cp.n_ctx) + ")");
         c->n_batch_ = (int)llama_n_batch(c->ctx_);   // llama.cpp lowers it to n_ctx when the context is smaller
+        c->n_threads_ = n_threads;
         c->decision_ = &decision_;
         c->embedding_ = &embedding_;
         c->media_ = &media_;
+        c->locator_ = &locator_;
 
         if (pin) {
             ggml_threadpool_params tpp = ggml_threadpool_params_default(n_threads);
@@ -770,6 +985,12 @@ public:
         uint64_t mask; int n_threads;
         const bool pin = affinity(mask, n_threads);
         return media_.load(model_, path, p, kind_ == KILN_BACKEND_GPU, n_threads, pin ? mask : 0, out);
+    }
+
+    kiln_status load_locator(const char* path, kiln_locator_info& out) override {
+        if (!embedding_.is_embedding_model())
+            return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "kiln_model_load_locator requires an embedding model");
+        return locator_.load(path, embedding_.n_embd(), out);
     }
 
 private:
@@ -800,6 +1021,7 @@ private:
     kiln::DecisionHead        decision_;
     kiln::EmbeddingHead       embedding_;
     kiln::MediaProjector      media_;
+    kiln::LocatorHead         locator_;
 };
 
 // ------------------------------------------------------------------ Backend

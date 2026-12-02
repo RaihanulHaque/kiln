@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+- **Open-vocabulary object localization (`kiln_locate`, `kiln_model_load_locator`).**
+  Multimodal embedding models (EmbeddingGemma 2) with a loaded projector (`mmproj`) and a
+  2.65 MB Dual-Tap F16 box head GGUF (`scripts/convert_locator.py`) now predict normalized
+  bounding boxes for arbitrary text queries in pure `ggml` C++ (no PyTorch or ONNX runtime):
+  - Taps both pre-LM `mtmd` vision features (512d) and post-LM unpooled patch embeddings (768d)
+    in a single image pass, caching embedded query text vectors on the context.
+  - Runs the Dual-Tap V2 Conv2D + global-context head and per-query NMS natively in `ggml`
+    (~6–10 ms on CPU for 3 queries).
+  - CLI support via `kiln-cli --locator <head.gguf> --locate <image> --query "a bottle,a person"`.
+
 ## 0.7.0 (unreleased)
 
 Where it was run: `kiln-tests models` gives 647 passed on Linux x86 (Ryzen 5 8500G) on 2026-11-29,

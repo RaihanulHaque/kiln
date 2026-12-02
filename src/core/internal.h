@@ -78,6 +78,13 @@ public:
         (void)image; (void)o; (void)cb; (void)user; (void)stats;
         return set_error(KILN_ERR_NOT_SUPPORTED, "not an OCR model; kiln_ocr needs OCRia-nano (scripts/convert_ocria.py)");
     }
+    // open-vocabulary object localization on multimodal embedding models
+    virtual kiln_status locate(const kiln_media& image, const char* const* queries, int32_t n_queries,
+                               const kiln_locate_options& o, kiln_box* out_boxes, int32_t out_cap,
+                               int32_t& n_boxes, kiln_locate_stats& stats) {
+        (void)image; (void)queries; (void)n_queries; (void)o; (void)out_boxes; (void)out_cap; (void)n_boxes; (void)stats;
+        return set_error(KILN_ERR_NOT_SUPPORTED, "this model does not support kiln_locate");
+    }
 
 private:
     std::atomic<uint64_t> call_{0};            // number of the running call, 0 = none
@@ -110,6 +117,10 @@ public:
     virtual std::vector<int32_t> prompt_tokens(const RenderedPrompt&, size_t max_bytes = SIZE_MAX) const { (void)max_bytes; return {}; }
     virtual kiln_status create_context(const kiln_context_params& p, std::unique_ptr<Context>& out) = 0;
     virtual kiln_status load_projector(const char* path, const kiln_projector_params& p, kiln_projector_info& out) = 0;
+    virtual kiln_status load_locator(const char* path, kiln_locator_info& out) {
+        (void)path; (void)out;
+        return set_error(KILN_ERR_NOT_SUPPORTED, "this model does not support a locator head");
+    }
 };
 
 class Backend {
