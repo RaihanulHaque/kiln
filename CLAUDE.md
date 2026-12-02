@@ -55,7 +55,7 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   took 1 to 13 s with wild swings; with OpenMP's persistent workers the same clip takes 0.3 s.
 - **`kiln-bench` prints one line per run on stderr** (`chat,1,tok,...`, `decide,1,call,...`,
   `embed-text,...`). The samples go to stdout by default; `-o x.csv` writes them to that file
-  and the per-run lines to `x.runs.csv` as well (so `-o /dev/null` fails). It exits non-zero when a call fails. It picks the workload from the kind of model; `--decide` makes an embedding model answer the decision questions instead. `scripts/bench.sh` skips
+  and the per-run lines to `x.runs.csv` as well (so `-o /dev/null` fails unless you may write in `/dev`). It exits non-zero when a call fails. It picks the workload from the kind of model; `--decide` makes an embedding model answer the decision questions instead. `scripts/bench.sh` skips
   projector files and pairs embedding models with theirs; `KILN_BENCH_ONLY=<substring>` limits it.
 - **Benchmark only on a quiet machine.** A video call cut tok/s by a third on unchanged code,
   and on 2026-10-13 Spotlight indexing made Metal tok/s swing between 100 and 177 for the same

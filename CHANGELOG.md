@@ -19,7 +19,7 @@ phone, macOS, iOS.
   only the state and picks the closest option. Two corrections are applied for a text state:
   whitening and an empty-state prior. Against d1-omni on four public sets (`docs/DECISIONS.md`):
   - **Accuracy:** lower on topic and sentiment (AG News 71.8 vs 88.0%, SST-2 83.6 vs 89.1%),
-    level or better on many options and on ratings (Banking77 88.3 vs 85.3%, Yelp 61.4 vs 60.4%).
+    level or better on many options and on ratings (Banking77 86.7 vs 85.3% on the same 300 questions, Yelp 61.4 vs 60.4%).
   - **Speed:** 3x to 120x faster, since a call reads the state only (15 ms with 77 options against
     1.8 s).
   - **Probabilities:** less well calibrated.
@@ -31,8 +31,8 @@ phone, macOS, iOS.
   ABI change (a new function): version 0.7.0.
   - **Bindings:** regenerated for Rust and Flutter.
   - **`decide_media` / `decideMedia`:** added to Rust, Flutter, Kotlin and React Native.
-  - **`kiln-bench --decide`:** runs the decision questions on an embedding model (and one per
-    `--media` file).
+  - **`kiln-bench --decide`:** runs the decision questions on an embedding model, and with
+    `--mmproj`, `--media-calls` questions about each `--media` file per run (default 5).
   - **CLI:** `kiln-cli -m embeddinggemma-2.gguf --mmproj mmproj.gguf --media photo.jpg --ask choice "..." -o key=description`.
 
 ## 0.6.0 (2026-11-25)

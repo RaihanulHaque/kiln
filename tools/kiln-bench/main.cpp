@@ -8,7 +8,7 @@
 //   embedding model  each run embeds --calls texts (kiln_embed), and with --mmproj and --media
 //                    each media file --media-calls times               speed = ms per input
 //                    with --decide: the decision model's questions instead (kiln_decide), and with
-//                    --mmproj and --media a question about each media file (kiln_decide_media)
+//                    --mmproj and --media, --media-calls questions about each media file (kiln_decide_media)
 //   text to speech   a chat-style model whose --mmproj generates audio: each run speaks --speak
 //                    (or a stock sentence) --media-calls times with the first --media file as the voice
 //                    (kiln_speak)  speed = ms per call, and audio seconds per second of work
@@ -283,13 +283,18 @@ int main(int argc, char** argv) {
                             "  decision models:  [--calls questions per run]              (default 40)\n"
                             "  embedding models: [--calls texts per run]                  (default 150)\n"
                             "                    [--mmproj projector.gguf --media file]... [--media-calls per run] (default 5)\n"
-                            "                    --decide: answer the decision model's questions (and one per --media file) instead\n"
+                            "                    --decide: answer the decision model's questions instead, and with --mmproj\n"
+                            "                    --media-calls questions about each --media file per run\n"
                             "  speech models:    --media clip.wav [--media clip2.wav]... [--media-calls per run] (default 5); Qwen3-ASR also --mmproj projector.gguf\n"
                             "  -o x.csv also writes x.runs.csv with one line per run\n");
             return 2;
         }
     }
     if (model.empty()) return 2;
+    if (decide && !media.empty() && mmproj.empty()) {
+        fprintf(stderr, "--decide with --media needs --mmproj (the projector that reads the media)\n");
+        return 2;
+    }
     kiln_set_log_level(KILN_LOG_ERROR);
 
     kiln_device_info dev; kiln_probe_device(&dev);

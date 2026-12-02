@@ -77,8 +77,9 @@ public:
         if (probs_cap < (int32_t)n) return kiln::set_error(KILN_ERR_INVALID_ARG, "probs is too small: need " + std::to_string(n));
 
         const int32_t dim = head.n_embd();
+        // each text with its length in front, so no text can fake the boundary between two others
         std::string key = with_media ? "m" : "t";
-        for (const auto& t : texts) { key += '\x1e'; key += t; }
+        for (const auto& t : texts) { key += std::to_string(t.size()); key += ':'; key += t; }
         const EmbeddingDecisionCache::Entry* entry = cache.find(key);
         if (!entry) {
             EmbeddingDecisionCache::Entry e;

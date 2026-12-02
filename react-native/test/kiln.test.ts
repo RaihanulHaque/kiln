@@ -162,7 +162,7 @@ test('decide, embed, media, transcribe and speak send what native expects', asyn
     { key: 'receipt', description: 'A receipt' },
     { key: 'other', description: null },
   ]);
-  assert.throws(() => ctx.decideMedia([], { id: 'q', type: 'choice', instructions: 'What?', options: [] }));
+  assert.throws(() => ctx.decideMedia([], { id: 'q', type: 'choice', instructions: 'What?', options: [] }), /at least one media item/);
 
   await ctx.embed('query text', { kind: 'query' });
   assert.deepEqual(f.calls.find((c) => c.name === 'embed')!.args[2], { kind: 'query', title: null, dimensions: 0, normalize: true });

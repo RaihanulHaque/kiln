@@ -127,8 +127,9 @@ impl<'m> Context<'m> {
     }
 
     /// Decision models: the probability of each answer to one typed question about `state`.
-    /// Embedding models answer too, by matching `state` with each option's description
-    /// (see `kiln_decide` in kiln.h); they need a state, and descriptions for yes and no.
+    /// Embedding models answer too, by matching `state` with each option's description, or with
+    /// its key when it has no description (see `kiln_decide` in kiln.h); they need a state, and
+    /// descriptions for yes and no.
     pub fn decide(&mut self, state: Option<&str>, question: &Question) -> Result<Decision> {
         self.decide_with(state, &[], question)
     }

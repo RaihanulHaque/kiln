@@ -26,11 +26,15 @@ MediaPipe's page describes it as a bi-encoder:
 | AG News (topic) | 4 | **88.0** | 79.3 (`sim`) | 71.8 | 83.8 (`sim`) |
 | SST-2 (yes/no: positive?) | 2 | **89.1** | 83.6 (`cls`, w+p) | 83.6 | 82.6 |
 | Banking77 (intent), first 300 | 77 | 85.3 | 91.3 (`search`) | 86.7 | **92.7** |
-| Yelp (score 1-5) | 5 | 60.4 (MAE 0.54) | 61.4 | 61.4 (MAE 0.53) | **62.6** |
+| Yelp (score 1-5) | 5 | 60.4 (MAE 0.54) | 61.4 | 61.4 (MAE 0.49 at T = 0.045) | **62.6** |
 
 Notes on the table:
 - **Prompts.** `cls`, `search` and `sim` are EmbeddingGemma's task prompts: `task: classification | query:`, `task: search result | query:` (with `title: none | text:` for the options) and `task: sentence similarity | query:`.
 - **"Best prompt" is chosen on the test set,** so it is optimistic. No prompt and correction setting wins on every task.
+  The `cls` + whitened + prior column, the recipe kiln uses, was also picked by comparing settings on these
+  same sets (it had the best average), so it is somewhat optimistic too.
+- **Banking77 here is its first 300 questions,** the ones d1-omni answered. On all 1000 the `cls` + whitened +
+  prior column gives 88.3% and 8 examples (`cls`, with the description) 92.9%; `docs/DECISIONS.md` uses those.
 - **Banking77 is part of MTEB.** Embedding models are often trained on its train split, so its numbers may be inflated.
 - **"8 examples"** = 8 labelled texts per option, taken from rows outside the test sample. The option is the mean of their vectors plus the description's.
 - **Full tables:** `python score.py ../../build/decide/res/eg2-q8 ../../build/decide/res/d1`.
@@ -52,7 +56,8 @@ number of options: 120x faster with 77 options.
 
 ECE is expected calibration error, lower is better:
 - **d1-omni:** 2-6%.
-- **EmbeddingGemma 2 at T = 0.045:** 5-59%, depending on the task and prompt.
+- **EmbeddingGemma 2 at T = 0.045:** 5-59%, depending on the task and prompt. With kiln's recipe (`cls`,
+  whitened, prior): 6.3% AG News, 9.4% SST-2, 6.8% Banking77, 24.0% Yelp.
 - **EmbeddingGemma 2 with T fitted on the 8 examples per option:** 1-16%.
 
 So one fixed temperature does not fit every question. A few labelled examples per question fix most of it.
@@ -107,8 +112,14 @@ The recipe chosen for the C code (`src/backends/llamacpp/embedding_decision.h`):
 - **Text:** `cls` prompt, whitened, prior, T = 0.045.
 - **Images:** `doc` prompt for the options, nothing else, T = 0.007.
 
-`check_c.py` runs it through `kiln_decide` / `kiln_decide_media` and gets the numpy numbers
-exactly: AG News 71.8%, SST-2 83.6%, Banking77 88.3%, Yelp 61.4%, Pets 90.0%.
+`check_c.py` runs it through `kiln_decide` / `kiln_decide_media` on the full samples (AG News 1000,
+SST-2 800, Banking77 1000, Yelp 500, Pets 400) and gets the numpy numbers for the same samples
+exactly: AG News 71.8%, SST-2 83.6%, Banking77 88.3%, Yelp 61.4%, Pets 90.0%. (The Banking77 figure
+in the accuracy table above, 86.7%, is the first 300 only.)
+
+The image temperature 0.007 is the one with the lowest log loss on the 8 example photos per breed
+(296 photos, none in the test set) with the `doc` prompt: `fit_T` in `score.py` gives 0.0065. At
+0.007 the breed ECE on the 400 test photos is 2.8%, against 75.1% at 0.045.
 
 Putting the question's instructions in front of each option was tried and left out. It helped
 AG News (71.8 to 76.9%) and hurt the other three (SST-2 83.6 to 82.2%, Banking77 88.3 to 84.1%,

@@ -1,6 +1,8 @@
 """The four test tasks: samples, questions and option descriptions.
 
 Descriptions are written once, the way an app developer would, before looking at any result.
+Banking77's 77 are not written by hand: they are its label names made into sentences
+("card_arrival" becomes "Card arrival.").
 Few-shot examples come from rows that are not in the evaluation sample.
 """
 import os
@@ -10,6 +12,16 @@ import pyarrow.parquet as pq
 DL = os.environ.get("DECIDE_DATA", os.path.join(os.path.dirname(__file__), "../../build/decide/dl"))
 LABELS_B77 = os.path.join(os.path.dirname(DL), "b77_labels.txt")
 N_EVAL = dict(ag=1000, sst2=800, b77=1000, yelp=500)
+
+
+PET_CATS = {"Abyssinian", "Bengal", "Birman", "Bombay", "British Shorthair", "Egyptian Mau", "Maine Coon",
+            "Persian", "Ragdoll", "Russian Blue", "Siamese", "Sphynx"}
+
+
+def pet_options(names):
+    """Oxford-IIIT Pet: (breed, option text) for each label name, shared by image_run.py and check_c.py."""
+    breeds = [n.replace("_", " ").title() for n in names]
+    return [(b, "A photo of a %s, a type of pet %s." % (b, "cat" if b in PET_CATS else "dog")) for b in breeds]
 
 
 def _rows(name, text_col="text"):

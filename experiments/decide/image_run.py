@@ -10,6 +10,7 @@ import numpy as np
 import pyarrow.parquet as pq
 import json
 import kiln_py as k
+import tasks
 from tasks import DL
 
 ap = argparse.ArgumentParser()
@@ -37,16 +38,13 @@ for i in idx[a.n:]:
 m = k.Model(a.model, threads=a.t, n_ctx=2048)
 m.load_projector(a.mmproj)
 
-breed = [n.replace("_", " ").title() for n in names]
-cat_breeds = {"Abyssinian", "Bengal", "Birman", "Bombay", "British Shorthair", "Egyptian Mau", "Maine Coon",
-              "Persian", "Ragdoll", "Russian Blue", "Siamese", "Sphynx"}
 # option texts, one list per style; the image side never gets a prefix (kiln adds none with media)
 styles = {
     "raw": lambda s: s,
     "query": lambda s: "task: search result | query: " + s,
     "doc": lambda s: "title: none | text: " + s,
 }
-opt_breed = ["A photo of a %s, a type of pet %s." % (b, "cat" if b in cat_breeds else "dog") for b in breed]
+opt_breed = [text for _, text in tasks.pet_options(names)]
 opt_cd = ["A photo of a cat.", "A photo of a dog."]
 
 out = dict(y=np.array([y for _, y, _ in ev]), y_cd=np.array([c for _, _, c in ev]))

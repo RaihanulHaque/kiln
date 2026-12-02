@@ -109,8 +109,10 @@ What the table shows:
 - **Speed:** with three options, EmbeddingGemma 2 is about 2x faster in Q8 and 3x faster in Q4. The
   gap grows with the number of options, because d1-omni reads every option on every call and
   EmbeddingGemma reads only the ticket.
-- **Heat:** d1-omni slowed by about a third once the phone was warm (its second set). EmbeddingGemma
-  did not. The first EmbeddingGemma call of each set includes embedding the options (up to 690 ms).
+- **Heat:** d1-omni slowed once the phone was warm (its second set): about a quarter on average
+  (592 against 479 ms) and about 40% by its last run. EmbeddingGemma did not. The first
+  EmbeddingGemma call of each set includes embedding the options: the slowest call of a set's first
+  run was 320 to 690 ms (`max_ms` in the bench's per-run lines), against under 290 ms later.
 
 **Pictures are slow here.** A question about a picture (`kiln_decide_media`, 85 tokens per image)
 takes 5.8 to 7.2 s, almost all of it in the image encoder. The projector adds 564 MB.

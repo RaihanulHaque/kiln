@@ -26,8 +26,9 @@ for name in a.tasks.split(","):
         ok += ans.best == y
         if i == 0: first = ans.ms
         else: ms.append(ans.ms)
-    print("%s: %d, acc %.1f%%, first call %.0f ms (embeds the options), then %.1f ms median" %
-          (name, len(ev), 100 * ok / len(ev), first, np.median(ms)), flush=True)
+    later = (", then %.1f ms median" % np.median(ms)) if ms else ""
+    print("%s: %d, acc %.1f%%, first call %.0f ms (embeds the options)%s" %
+          (name, len(ev), 100 * ok / len(ev), first, later), flush=True)
 
 if a.mmproj:
     m.load_projector(a.mmproj)
@@ -36,10 +37,7 @@ if a.mmproj:
     t = pq.read_table(f, columns=["image", "label"]).to_pydict()
     idx = list(range(len(t["label"]))); random.Random(0).shuffle(idx)
     n = a.limit or 400
-    cats = {"Abyssinian", "Bengal", "Birman", "Bombay", "British Shorthair", "Egyptian Mau", "Maine Coon", "Persian",
-            "Ragdoll", "Russian Blue", "Siamese", "Sphynx"}
-    br = [x.replace("_", " ").title() for x in names]
-    opts = [(b, "A photo of a %s, a type of pet %s." % (b, "cat" if b in cats else "dog")) for b in br]
+    opts = tasks.pet_options(names)
     ok, ms = 0, []
     for i in idx[:n]:
         p, ans = m.decide_image(t["image"][i]["bytes"], k.CHOICE, "Which breed is this?", opts)

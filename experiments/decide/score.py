@@ -72,13 +72,14 @@ def main():
     for name in N_EVAL:
         f = os.path.join(emb, name + ".npz")
         if not os.path.exists(f):
+            print("skipped %s: no %s" % (name, f), file=sys.stderr)
             continue
         d = np.load(f)
         y = d["y"]
         sc = name == "yelp"
         print("\n## %s (%d samples, %d options)" % (name, len(y), d["cls_opt"].shape[0]))
         print("| prompt | method | acc %% | ECE %% (T=%.3f) | ECE %% (T fit on examples) | T fit |%s" %
-              (T_MP, " MAE |" if sc else ""))
+              (T_MP, (" MAE (T=%.3f) |" % T_MP) if sc else ""))
         print("|---|---|---|---|---|---|%s" % ("---|" if sc else ""))
         for P in ("cls", "search", "sim"):
             ms, sy = methods(d, P)
@@ -91,7 +92,7 @@ def main():
                 else:
                     r2, e2, Ts = r, "-", "-"
                 print("| %s | %s | %.1f | %.1f | %s | %s |%s" % (P, meth, r["acc"], r["ece"], e2, Ts,
-                      (" %.2f |" % r2["mae"]) if sc else ""))
+                      (" %.2f |" % r["mae"]) if sc else ""))
         print("embedding per context: %.1f ms median, %.0f tokens median (cls prompt)" %
               (np.median(d["cls_ms"]), np.median(d["cls_tok"])))
         if d1 and os.path.exists(os.path.join(d1, name + ".npz")):

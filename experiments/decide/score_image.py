@@ -14,7 +14,7 @@ sy = np.repeat(np.arange(shots.shape[0]), k)
 
 print("%d photos; %.0f ms median per photo (%.0f ms image encoder), %.0f tokens" %
       (len(y), np.median(d["ms"]), np.median(d["media_ms"]), np.median(d["tok"])))
-print("| option text | method | breed acc % | breed ECE % (T=0.045) | breed ECE % (T fit) | cat/dog acc % |")
+print("| option text | method | breed acc %% | breed ECE %% (T=%.3f) | breed ECE %% (T fit) | cat/dog acc %% |" % T_MP)
 print("|---|---|---|---|---|---|")
 for s in ("raw", "query", "doc"):
     opt, ocd = d[s + "_opt"], d[s + "_opt_cd"]
