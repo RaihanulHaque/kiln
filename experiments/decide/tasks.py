@@ -19,7 +19,10 @@ PET_CATS = {"Abyssinian", "Bengal", "Birman", "Bombay", "British Shorthair", "Eg
 
 
 def pet_options(names):
-    """Oxford-IIIT Pet: (breed, option text) for each label name, shared by image_run.py and check_c.py."""
+    """Oxford-IIIT Pet: (breed, option text) for each label name, shared by image_run.py and check_c.py.
+
+    The article is always "a" ("a Abyssinian"): that is the text the Pets numbers were measured
+    with, so it stays until they are run again."""
     breeds = [n.replace("_", " ").title() for n in names]
     return [(b, "A photo of a %s, a type of pet %s." % (b, "cat" if b in PET_CATS else "dog")) for b in breeds]
 
