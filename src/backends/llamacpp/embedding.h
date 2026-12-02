@@ -39,12 +39,14 @@ public:
         std::string name = name_buf;
         for (auto& ch : name) ch = (char)tolower((unsigned char)ch);
         if (a == "gemma-embedding" || a == "gemma-embedding2") {
-            query_prefix_ = "task: search result | query: ";
-            doc_prefix_   = "title: none | text: ";
-            doc_titled_   = true;                       // "title: {title} | text: "
+            query_prefix_    = "task: search result | query: ";
+            doc_prefix_      = "title: none | text: ";
+            doc_titled_      = true;                    // "title: {title} | text: "
+            classify_prefix_ = "task: classification | query: ";
         } else if (a == "nomic-bert" || a == "nomic-bert-moe") {
-            query_prefix_ = "search_query: ";
-            doc_prefix_   = "search_document: ";
+            query_prefix_    = "search_query: ";
+            doc_prefix_      = "search_document: ";
+            classify_prefix_ = "classification: ";
         } else if (a == "eurobert" && name.find("omni") != std::string::npos && name.find("retrieval") != std::string::npos) {
             // jina-embeddings-v5-omni-*-retrieval; its GGUF name is "Omni Nano Retrieval Text Hf"
             query_prefix_ = "Query: ";
@@ -81,24 +83,29 @@ public:
         kiln_status s = n_media > 0 ? decode_media(ctx, proj, text, media, n_media, st) : decode_text(ctx, text, o, st);
         if (s != KILN_OK) return s;
 
-        const float* e = llama_get_embeddings_seq(ctx, 0);
-        if (!e) return kiln::set_error(KILN_ERR_BACKEND, "the model returned no pooled embedding");
-
-        // Shortening keeps the leading numbers (Matryoshka models are trained for this); the
-        // shorter vector is normalised again so a dot product is still a cosine similarity.
-        double norm = 1.0;
-        if (o.normalize) {
-            norm = 0.0;
-            for (int i = 0; i < dim; ++i) norm += (double)e[i] * e[i];
-            norm = std::sqrt(norm);
-            if (norm <= 0.0) norm = 1.0;
-        }
-        for (int i = 0; i < dim; ++i) out[i] = (float)(e[i] / norm);
+        if (kiln_status r = read_vector(ctx, dim, o.normalize, out); r != KILN_OK) return r;
 
         st.dimensions = dim;
         st.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return KILN_OK;
     }
+
+    // For kiln_decide on an embedding model (embedding_decision.h): the full, normalised vector
+    // of exactly this text (no prefix added), or of these media with optional text.
+    kiln_status vector_of(llama_context* ctx, const MediaProjector& proj, const std::string& text,
+                          const kiln_media* media, int32_t n_media, float* out, kiln_embed_stats& st) const {
+        if (!is_embedding_) return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "not an embedding model");
+        kiln_status s = n_media > 0 ? decode_media(ctx, proj, text.empty() ? nullptr : text.c_str(), media, n_media, st)
+                                    : decode_input(ctx, text, st);
+        if (s != KILN_OK) return s;
+        return read_vector(ctx, n_embd_, true, out);
+    }
+
+    // The model's prompt for classifying a text ("task: classification | query: " for
+    // EmbeddingGemma), put in front of both the state and the options; empty when unknown.
+    const std::string& classify_prefix() const { return classify_prefix_; }
+    // The document prefix, for option texts compared with an image or audio clip.
+    const std::string& doc_prefix() const { return doc_prefix_; }
 
 private:
     static kiln_status context_full(int n, int n_ctx) {
@@ -115,7 +122,11 @@ private:
         }
         st.prefixed = !input.empty();
         input += text;
+        return decode_input(ctx, input, st);
+    }
 
+    // One text, exactly as given, through the model as one batch.
+    kiln_status decode_input(llama_context* ctx, const std::string& input, kiln_embed_stats& st) const {
         const llama_vocab* vocab = llama_model_get_vocab(llama_get_model(ctx));
         int n = -llama_tokenize(vocab, input.c_str(), (int)input.size(), nullptr, 0, true, true);
         if (n <= 0) return kiln::set_error(KILN_ERR_INVALID_ARG, "empty text");
@@ -237,6 +248,23 @@ private:
         return KILN_OK;
     }
 
+    // The pooled vector of sequence 0, cut to dim numbers. Shortening keeps the leading numbers
+    // (Matryoshka models are trained for this); the shorter vector is normalised again so a dot
+    // product is still a cosine similarity.
+    static kiln_status read_vector(llama_context* ctx, int32_t dim, bool normalize, float* out) {
+        const float* e = llama_get_embeddings_seq(ctx, 0);
+        if (!e) return kiln::set_error(KILN_ERR_BACKEND, "the model returned no pooled embedding");
+        double norm = 1.0;
+        if (normalize) {
+            norm = 0.0;
+            for (int i = 0; i < dim; ++i) norm += (double)e[i] * e[i];
+            norm = std::sqrt(norm);
+            if (norm <= 0.0) norm = 1.0;
+        }
+        for (int i = 0; i < dim; ++i) out[i] = (float)(e[i] / norm);
+        return KILN_OK;
+    }
+
     // Longest text accepted when the caller does not ask for more. Cost grows faster than
     // length, and some GGUFs state a training context far above what the model was built for.
     static constexpr uint32_t kDefaultCtx = 2048;
@@ -246,6 +274,7 @@ private:
     int32_t     n_ctx_train_  = 0;
     std::string query_prefix_;
     std::string doc_prefix_;
+    std::string classify_prefix_;
     bool        doc_titled_   = false;
 };
 

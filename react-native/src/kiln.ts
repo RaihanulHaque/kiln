@@ -8,6 +8,7 @@ import type {
   NativeGenStats,
   NativeMedia,
   NativePieceEvent,
+  NativeQuestion,
   NativeSampling,
   Spec,
 } from './NativeKiln';
@@ -351,14 +352,19 @@ export class KilnContext {
     }
   }
 
-  /** Decision models: the probability of each answer to one typed question about `state`. */
+  /**
+   * Decision models: the probability of each answer to one typed question about `state`.
+   * Embedding models answer too, by matching `state` with each option's description; they need
+   * a state, and descriptions for both yes and no (see kiln_decide in kiln.h).
+   */
   decide(state: string | null, question: Question): Promise<Decision> {
-    return this.lib.raw.decide(this.h(), state, {
-      id: question.id,
-      type: question.type,
-      instructions: question.instructions,
-      options: (question.options ?? []).map((o) => ({ key: o.key ?? null, description: o.description ?? null })),
-    });
+    return this.lib.raw.decide(this.h(), state, nativeQuestion(question));
+  }
+
+  /** Embedding models with a projector: `decide` with images / audio as what the question is about. */
+  decideMedia(media: Media[], question: Question, text: string | null = null): Promise<Decision> {
+    if (media.length === 0) throw new Error('decideMedia needs at least one media item; use decide for text alone');
+    return this.lib.raw.decideMedia(this.h(), text, media.map(nativeMedia), nativeQuestion(question));
   }
 
   /** Embedding models: the vector for `text`. */
@@ -426,6 +432,15 @@ function sampling(s: Sampling = {}): NativeSampling {
 
 function embedOptions(o: EmbedOptions): NativeEmbedOptions {
   return { kind: o.kind ?? 'raw', title: o.title ?? null, dimensions: o.dimensions ?? 0, normalize: o.normalize ?? true };
+}
+
+function nativeQuestion(q: Question): NativeQuestion {
+  return {
+    id: q.id,
+    type: q.type,
+    instructions: q.instructions,
+    options: (q.options ?? []).map((o) => ({ key: o.key ?? null, description: o.description ?? null })),
+  };
 }
 
 function nativeMedia(m: Media): NativeMedia {

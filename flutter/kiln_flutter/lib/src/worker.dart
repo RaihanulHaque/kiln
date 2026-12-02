@@ -361,10 +361,15 @@ class KilnWorker {
     }
   }
 
+  /// Text only goes through kiln_decide; anything with media through kiln_decide_media.
   static Map<String, Object> _decide(b.KilnBindings k, _Req r) {
     final q = KilnQuestion.fromMap(r.args['question'] as Map);
     final state = r.args['state'] as String?;
-    final strings = <Pointer<Utf8>>[];
+    final media = [
+      for (final m in (r.args['media'] as List? ?? const []))
+        KilnMedia.fromMap(m as Map),
+    ];
+    final strings = <Pointer>[];
     Pointer<Char> str(String? s) {
       if (s == null) return nullptr;
       final p = s.toNativeUtf8();
@@ -378,7 +383,21 @@ class KilnWorker {
     final cq = calloc<b.kiln_decision_question>();
     final probs = calloc<Float>(cap > 0 ? cap : 1);
     final ans = calloc<b.kiln_decision_answer>();
+    final items = media.isEmpty ? nullptr : calloc<b.kiln_media>(media.length);
     try {
+      for (var i = 0; i < media.length; i++) {
+        final bytes = media[i].bytes;
+        if (bytes == null) {
+          items[i].path = str(media[i].path);
+        } else {
+          final buf = calloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
+          strings.add(buf);
+          buf.asTypedList(bytes.length).setAll(0, bytes);
+          items[i].path = nullptr;
+          items[i].data = buf;
+          items[i].size = bytes.length;
+        }
+      }
       for (var i = 0; i < n; i++) {
         opts[i].key = str(q.options[i].key);
         opts[i].description = str(q.options[i].description);
@@ -389,7 +408,18 @@ class KilnWorker {
       cq.ref.options = opts;
       cq.ref.n_options = n;
       final ctx = Pointer<b.kiln_context>.fromAddress(r.args['context'] as int);
-      final s = k.kiln_decide(ctx, str(state), cq, probs, cap, ans);
+      final s = media.isEmpty
+          ? k.kiln_decide(ctx, str(state), cq, probs, cap, ans)
+          : k.kiln_decide_media(
+              ctx,
+              str(state),
+              items,
+              media.length,
+              cq,
+              probs,
+              cap,
+              ans,
+            );
       if (s != b.kiln_status.KILN_OK) _fail(k, s);
       final a = ans.ref;
       return KilnDecision(
@@ -410,6 +440,7 @@ class KilnWorker {
       ).toMap();
     } finally {
       if (opts != nullptr) calloc.free(opts);
+      if (items != nullptr) calloc.free(items);
       calloc.free(cq);
       calloc.free(probs);
       calloc.free(ans);

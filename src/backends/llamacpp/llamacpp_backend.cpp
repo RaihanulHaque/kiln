@@ -2,6 +2,7 @@
 #include "../../core/internal.h"
 #include "decision.h"
 #include "embedding.h"
+#include "embedding_decision.h"
 #include "transcript_filter.h"
 #include "../../probe/fast_cores.h"
 #include "reasoning_splitter.h"
@@ -129,6 +130,7 @@ public:
     const kiln::DecisionHead* decision_ = nullptr;   // owned by the model; set for decision models
     const kiln::EmbeddingHead* embedding_ = nullptr; // owned by the model; set for embedding models
     const kiln::MediaProjector* media_ = nullptr;    // owned by the model; holds encoders once a projector is loaded
+    kiln::EmbeddingDecisionCache decision_cache_;    // kiln_decide on an embedding model: option vectors of recent questions
 
     static bool abort_cb(void* user) { return static_cast<LlamaContext*>(user)->cancelled(); }
 
@@ -139,10 +141,15 @@ public:
         return KILN_OK;
     }
 
-    kiln_status decide(const char* state, const kiln_decision_question& q,
+    kiln_status decide(const char* state, const kiln_media* media, int32_t n_media, const kiln_decision_question& q,
                        float* probs, int32_t probs_cap, kiln_decision_answer& out) override {
-        if (!decision_ || !decision_->is_decision_model()) return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "not a decision model");
-        return decision_->decide(ctx_, state, q, probs, probs_cap, out);
+        if (decision_ && decision_->is_decision_model()) {
+            if (n_media > 0) return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "this decision model reads text only; images and audio need an embedding model");
+            return decision_->decide(ctx_, state, q, probs, probs_cap, out);
+        }
+        if (embedding_ && embedding_->is_embedding_model())
+            return kiln::EmbeddingDecider::decide(*embedding_, ctx_, *media_, decision_cache_, state, media, n_media, q, probs, probs_cap, out);
+        return kiln::set_error(KILN_ERR_NOT_SUPPORTED, "not a decision or embedding model");
     }
 
     kiln_status embed(const char* text, const kiln_media* media, int32_t n_media, const kiln_embed_options& o,

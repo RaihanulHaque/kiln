@@ -16,6 +16,8 @@ src/backends/llamacpp/
     llamacpp_backend.cpp            the main backend: load, template, generate, threadpool pinning
     reasoning_splitter.h            splits streamed text into answer / reasoning by think tags
     decision.h                      decision models: render the systemone template, one pass, scores -> probabilities
+    decision_answer.h               softmax and answer fields shared by the two kinds of decision
+    embedding_decision.h            kiln_decide / kiln_decide_media on an embedding model: option vectors cached per question
     embedding.h                     embedding models: detect, add the task prefix, one pass, shorten and normalise the vector;
                                     images and audio mixed with text in one batch
     media.h                         the projector (llama.cpp's mtmd): load it, decode image / audio files, AffinityScope;
@@ -29,7 +31,7 @@ src/backends/ocr/                   OCRia-nano-1 text recognition on ggml (no ll
     ocr_graph.cpp                   runs one converted ONNX graph (detector, router or a recognizer) as a ggml graph
     ocr_image.cpp                   resize, grey, perspective crop, components, rotated rectangles, to OpenCV's definitions
 scripts/convert_ocria.py            OCRia-nano-1's ONNX files -> one GGUF: weights, each graph as JSON, charsets
-tools/kiln-cli/main.cpp             command-line harness; --chat, --think, --think-budget, --ask (decision models), --embed / --query / --mmproj / --media (embedding models), --transcribe (speech models), --speak / --voice (text to speech), --ocr / --boxes / --quads (OCR)
+tools/kiln-cli/main.cpp             command-line harness; --chat, --think, --think-budget, --ask (decision models, and embedding models; with --media a decision about an image), --embed / --query / --mmproj / --media (embedding models), --transcribe (speech models), --speak / --voice (text to speech), --ocr / --boxes / --quads (OCR)
 tools/kiln-bench/main.cpp           resource sampler + repeated-run benchmark for chat, decision, embedding and speech models
 tools/barrier-lab/main.cpp          standalone experiment (not in the CMake build): split work + ggml-style barrier
 tests/test_core.cpp                 the C test suite (host and device)
@@ -179,6 +181,20 @@ A decision model shares none of the loop above: there is no sampling and no KV r
 
 `kiln_chat` on a decision model, and `kiln_decide` on a chat model, return
 `KILN_ERR_NOT_SUPPORTED`.
+
+On an **embedding model** `LlamaContext::decide` goes to `EmbeddingDecider::decide`
+(`embedding_decision.h`) instead:
+1. It builds one text per option from its description (or its key); noul needs both.
+2. It looks the option texts up in the context's `EmbeddingDecisionCache` (the last 8 questions).
+   On a miss it embeds them through `EmbeddingHead::vector_of`.
+   - Text state: classification prompt, whitened, with the empty prompt's scores kept as a prior.
+   - Media state: document prompt, no corrections.
+3. It embeds the state and takes a dot product per option, minus the prior.
+4. A softmax with a fixed temperature (0.045 for text, 0.007 for media) gives the probabilities.
+   `fill_decision_answer` (`decision_answer.h`) fills the answer as for d1-omni.
+
+`kiln_decide_media` takes this path only; a decision model returns `KILN_ERR_NOT_SUPPORTED`.
+`docs/DECISIONS.md` has the measurements behind each choice.
 
 ## One `kiln_embed` call
 

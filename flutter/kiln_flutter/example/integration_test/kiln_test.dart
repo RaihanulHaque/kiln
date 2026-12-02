@@ -540,13 +540,35 @@ void main() {
       expect(unscaled.similarity(raw), closeTo(1, 1e-4));
     });
 
+    test('answers typed questions by matching descriptions', () async {
+      final intent = KilnQuestion.choice('What does the customer want?', const [
+        KilnOption('billing', 'Refunds, invoices, or charges on the card.'),
+        KilnOption('technical', 'The app crashes, login errors, or broken features.'),
+        KilnOption('lost_card', 'A lost or stolen card that must be blocked.'),
+      ]);
+      final d = await ctx.decide(intent, state: 'Every time I open the app it closes straight away.');
+      // ignore: avoid_print
+      print('embedding decision: $d');
+      expect(d.bestKey, 'technical');
+      expect(d.probabilities.reduce((a, b) => a + b), closeTo(1, 1e-3));
+      final again = await ctx.decide(intent, state: 'Every time I open the app it closes straight away.');
+      expect(again.probabilities, d.probabilities); // options come from the context's cache
+
+      final positive = KilnQuestion.yesNo('Is this review positive?',
+          yes: 'A positive review: the writer liked the movie.', no: 'A negative review: the writer disliked the movie.');
+      expect((await ctx.decide(positive, state: 'A wonderful film, I loved every minute.')).value, greaterThan(0.5));
+      expect((await ctx.decide(positive, state: 'Boring and far too long.')).value, lessThan(0.5));
+    });
+
     test('bad input and wrong calls fail cleanly', () async {
       Matcher status(String name) => throwsA(isA<KilnException>().having((e) => e.status.name, 'status', name));
       await expectLater(ctx.embed('text', dimensions: 769), status('KILN_ERR_INVALID_ARG'));
       await expectLater(ctx.embed(List.filled(400, 'a long sentence about nothing').join(' ')), status('KILN_ERR_CONTEXT_FULL'));
       await expectLater(ctx.embedMedia([KilnMedia.bytes(redCirclePng)]), status('KILN_ERR_NOT_SUPPORTED')); // no projector yet
       expect(() => ctx.embedMedia(const []), throwsArgumentError);
-      await expectLater(ctx.decide(KilnQuestion.yesNo('Is this a question?')), status('KILN_ERR_NOT_SUPPORTED'));
+      // an embedding model answers by description: yes / no needs both meanings
+      await expectLater(ctx.decide(KilnQuestion.yesNo('Is this a question?'), state: 'Why?'), status('KILN_ERR_INVALID_ARG'));
+      expect(() => ctx.decideMedia(KilnQuestion.yesNo('Is this a question?'), const []), throwsArgumentError);
       final gen = ctx.chat([const KilnChatMessage.user('hi')]);
       await expectLater(gen.stats, status('KILN_ERR_NOT_SUPPORTED'));
       // the context is usable again afterwards
@@ -602,6 +624,11 @@ void main() {
           status('KILN_ERR_INVALID_ARG'));
       await expectLater(ctx.embedMedia([KilnMedia.bytes(Uint8List.fromList(List.filled(64, 7)))]), status('KILN_ERR_INVALID_ARG'));
       await expectLater(m.loadProjector(p.path), status('KILN_ERR_INVALID_ARG')); // already loaded
+
+      // a decision about a picture
+      final shape = KilnQuestion.choice('Which shape is it?', const [KilnOption('circle', 'A red circle.'), KilnOption('square', 'A blue square.')]);
+      expect((await ctx.decideMedia(shape, [KilnMedia.bytes(redCirclePng)])).bestKey, 'circle');
+      expect((await ctx.decideMedia(shape, [KilnMedia.bytes(blueSquarePng)])).bestKey, 'square');
     }, timeout: const Timeout(Duration(minutes: 15)));
   });
 
