@@ -12,7 +12,8 @@ import kotlin.math.sin
  *
  *  1. undo the page tilt and join boxes at the same height into rows
  *  2. find the total: the row with the most specific label (GRAND TOTAL ... Total, সর্বমোট ... মোট)
- *  3. check it: subtotal (or the item prices) + VAT + service - discount, and cash paid - change
+ *  3. check it: subtotal (or the item prices) + VAT + service - discount, and cash paid - change;
+ *     a label is trusted when a check agrees and no check from labelled lines disagrees
  *  4. the shop: the first line of letters at the top; the kind: count clue words (mg, biryani, ...)
  *  5. the message: "<shop> <kind> <total>"
  */
@@ -38,18 +39,22 @@ object Receipt {
         val message: String?,
     )
 
+    /** One way to work the total out. strong: from labelled lines (subtotal, paid and change);
+     *  weak: from the item prices, which OCR splits and misses more often. */
+    private class Check(val how: String, val value: Double, val strong: Boolean)
+
     fun read(lines: List<OcrLine>): Result {
         val (rows, tilt) = rows(lines)
-        val (label, totalRow) = findTotal(rows)
-        val checks = mutableListOf<Pair<String, Double>>()
+        val (labelRow, candidates) = findTotal(rows)
+        val checks = mutableListOf<Check>()
         var sub = amountAfter(rows, listOf("subtotal", "sub total"))
         var subName = "subtotal"
         if (sub == null) {
-            sub = itemsSum(rows, totalRow)
+            sub = itemsSum(rows, labelRow)
             subName = "items"
         }
         if (sub != null) {
-            val vat = amountAfter(rows, listOf("vat"), listOf("bin")) ?: 0.0
+            val vat = amountAfter(rows, listOf("vat"), dropBin = true) ?: 0.0
             val svc = amountAfter(rows, listOf("service")) ?: 0.0
             val disc = amountAfter(rows, listOf("discount", "ছাড়")) ?: 0.0
             val parts = buildString {
@@ -58,15 +63,22 @@ object Receipt {
                 if (svc > 0) append(" + service ${fmt(svc)}")
                 if (disc > 0) append(" − discount ${fmt(disc)}")
             }
-            checks += parts to round2(sub + vat + svc - disc)
+            checks += Check(parts, round2(sub + vat + svc - disc), strong = subName == "subtotal")
         }
         val paid = amountAfter(rows, listOf("cash", "paid", "নগদ"), listOf("card", "bkash"))
         val change = amountAfter(rows, listOf("change", "ফেরত"))
-        if (paid != null && change != null) checks += "paid ${fmt(paid)} − change ${fmt(change)}" to round2(paid - change)
+        if (paid != null && change != null) checks += Check("paid ${fmt(paid)} − change ${fmt(change)}", round2(paid - change), true)
 
-        val values = checks.map { it.second }
+        // When the label's own row has no number, the amount is on the row above or below: take
+        // the one a check agrees with, or else the first.
+        val values = checks.map { it.value }
+        fun agrees(x: Double, c: Check) = abs(x - c.value) < 0.01
+        val picked = candidates.firstOrNull { (x, _) -> checks.any { agrees(x, it) } } ?: candidates.firstOrNull()
+        val label = picked?.first
+        val totalRow = picked?.second ?: labelRow
         val (total, status) = when {
-            label != null && values.any { abs(label - it) < 0.01 } -> label to Status.SURE
+            label != null && checks.any { agrees(label, it) } && checks.filter { it.strong }.all { agrees(label, it) } ->
+                label to Status.SURE
             values.isNotEmpty() && values.all { abs(it - values[0]) < 0.01 } && (label == null || values.size == 2) ->
                 values[0] to (if (values.size == 2) Status.SURE else Status.FIXED)
             label != null && values.isEmpty() -> label to Status.UNCHECKED
@@ -81,7 +93,7 @@ object Receipt {
         }
         return Result(
             rows, tilt, shop, shopRow, kind, total, totalRow, status,
-            checks.map { (how, v) -> "$how = ${fmt(v)}" }, message,
+            checks.map { "${it.how} = ${fmt(it.value)}" }, message,
         )
     }
 
@@ -166,7 +178,8 @@ object Receipt {
     )
     private val notTotal = listOf("sub", "total qty", "total item", "items")
 
-    private fun findTotal(rows: List<Row>): Pair<Double?, Row?> {
+    /** The row with the best total label, and the amounts that may be the total, in order of preference. */
+    private fun findTotal(rows: List<Row>): Pair<Row?, List<Pair<Double, Row>>> {
         var best: Pair<Int, Int>? = null
         rows.forEachIndexed { i, r ->
             val low = asciiDigits(r.text).lowercase()
@@ -174,22 +187,27 @@ object Receipt {
             val hit = totalKeys.firstOrNull { it.first in low } ?: return@forEachIndexed
             if (best == null || hit.second >= best!!.first) best = hit.second to i
         }
-        val i = best?.second ?: return null to null
-        numbers(rows[i].text).filter { it > 0 }.lastOrNull()?.let { return it to rows[i] }
+        val i = best?.second ?: return null to emptyList()
+        numbers(rows[i].text).filter { it > 0 }.lastOrNull()?.let { return rows[i] to listOf(it to rows[i]) }
+        val near = mutableListOf<Pair<Double, Row>>()
         for (j in listOf(i - 1, i + 1)) {
             if (j !in rows.indices) continue
             val t = rows[j].text
             val ns = numbers(t)
-            if (ns.isNotEmpty() && !hasLetter.containsMatchIn(asciiDigits(t))) return ns.last() to rows[j]
+            if (ns.isNotEmpty() && !hasLetter.containsMatchIn(asciiDigits(t))) near += ns.last() to rows[j]
         }
-        return null to rows[i]
+        return rows[i] to near
     }
 
-    private fun amountAfter(rows: List<Row>, keys: List<String>, exclude: List<String> = emptyList()): Double? {
+    /** "BIN: 001234567-0101" or "VAT Reg No 12345": a registration number, not an amount. */
+    private val binNumber = Regex("(?i)(bin|reg(istration)?\\.?\\s*(no)?)\\s*[:#.]?\\s*[\\d-]+")
+
+    private fun amountAfter(rows: List<Row>, keys: List<String>, exclude: List<String> = emptyList(), dropBin: Boolean = false): Double? {
         for (r in rows) {
             val low = r.text.lowercase()
             if (keys.any { it in low } && exclude.none { it in low }) {
-                numbers(r.text).lastOrNull()?.let { return abs(it) }
+                val t = if (dropBin) binNumber.replace(asciiDigits(r.text), " ") else r.text
+                numbers(t).lastOrNull()?.let { return abs(it) }
             }
         }
         return null
@@ -198,6 +216,8 @@ object Receipt {
     private val itemSkip = listOf(
         "invoice", "date", "phone", "mobile", "bin", "table", "rate", "volume", "pump", "vehicle", "product",
         "মোবাইল", "রসিদ", "তারিখ", "তারিথ", "তারিয", "vat", "service", "discount", "ছাড়",
+        // payment rows, when they come before the total or no total label was read
+        "cash", "paid", "change", "card", "bkash", "নগদ", "ফেরত",
     )
 
     private fun itemsSum(rows: List<Row>, totalRow: Row?): Double? {
@@ -231,7 +251,8 @@ object Receipt {
                 ty == Character.NON_SPACING_MARK.toInt() || ty == Character.COMBINING_SPACING_MARK.toInt() } }
             val nonSpace = t.count { !it.isWhitespace() }.coerceAtLeast(1)
             if (letters < 3 || letters.toDouble() / nonSpace < 0.7) continue
-            if (junk.any { it in low } || asciiDigits(t).any { it.isDigit() }) continue
+            // a name may hold a digit or two ("7 Star Mart"); more is an address, a phone or a date
+            if (junk.any { it in low } || asciiDigits(t).count { it.isDigit() } > 2) continue
             val name = if (t.all { it.code < 128 }) t.lowercase().split(" ").joinToString(" ") { w ->
                 w.replaceFirstChar { it.uppercase() } } else t
             return name to r
@@ -251,9 +272,14 @@ object Receipt {
         "electronics" to listOf("tech", "cable", "charger", "power bank", "earphone", "phone cover"),
     )
 
+    /** A Latin clue counts as a whole word only ("tab" not in "table"); Bangla clues anywhere, as
+     *  Bangla words take endings. */
+    private fun clue(w: String): Regex =
+        if (w.all { it.code < 128 }) Regex("(?<![a-z])" + Regex.escape(w) + "(?![a-z])") else Regex(Regex.escape(w))
+
     private fun findKind(rows: List<Row>): String? {
         val text = rows.joinToString(" ") { it.text }.lowercase()
-        val scores = kinds.mapValues { (_, ws) -> ws.sumOf { w -> text.windowed(w.length).count { it == w } } }
+        val scores = kinds.mapValues { (_, ws) -> ws.sumOf { w -> clue(w).findAll(text).count() } }
         val best = scores.maxBy { it.value }
         return if (best.value > 0) best.key else null
     }

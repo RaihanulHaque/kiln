@@ -55,11 +55,11 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
 
-    // only touched on the worker thread
+    // used on the worker thread only; the main thread reads the contexts to cancel them
     private var ocrModel: KilnModel? = null
-    private var ocrCtx: KilnContext? = null
+    @Volatile private var ocrCtx: KilnContext? = null
     private var hishabModel: KilnModel? = null
-    private var hishabCtx: KilnContext? = null
+    @Volatile private var hishabCtx: KilnContext? = null
 
     private lateinit var modelLine: TextView
     private lateinit var statusLine: TextView
@@ -69,6 +69,10 @@ class MainActivity : Activity() {
     private lateinit var buttons: List<Button>
 
     private var sample = 0
+
+    // reads queued or running on the worker; the buttons come back when the last one is shown
+    private var pending = 0
+    @Volatile private var destroyed = false
 
     private class Page(val name: String, val bytes: ByteArray, val preview: Bitmap, val scale: Float)
 
@@ -93,6 +97,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        destroyed = true
+        ui.removeCallbacksAndMessages(null)
+        // stop a read in progress, so the models are closed right after it instead of when it ends
+        ocrCtx?.cancel(); hishabCtx?.cancel()
         super.onDestroy()
         worker.execute {
             ocrCtx?.close(); ocrModel?.close()
@@ -139,7 +147,7 @@ class MainActivity : Activity() {
         }
         post {
             modelLine.text = status.toString().trim()
-            setBusy(false)
+            if (pending == 0) setBusy(false)
         }
     }
 
@@ -156,6 +164,7 @@ class MainActivity : Activity() {
             "If there is no transaction, reply NONE. Reply with the lines only."
 
     private fun read(name: String, load: () -> ByteArray) {
+        pending++
         setBusy(true)
         statusLine.text = "Reading the receipt…"
         worker.execute {
@@ -167,7 +176,8 @@ class MainActivity : Activity() {
                 var answer: String? = null
                 var ms = 0.0
                 val h = hishabCtx
-                if (receipt.message != null && h != null) {
+                // a total that does not add up goes to a person first, not into the ledger
+                if (receipt.message != null && receipt.status != Receipt.Status.CHECK && h != null) {
                     post { statusLine.text = "Asking Hishab: ${receipt.message}" }
                     val t0 = System.nanoTime()
                     val reply = h.chatCollect(
@@ -183,7 +193,7 @@ class MainActivity : Activity() {
             } catch (e: Throwable) {
                 post {
                     statusLine.text = "Failed: ${e.message}"
-                    setBusy(false)
+                    if (--pending == 0) setBusy(false)
                 }
             }
         }
@@ -205,6 +215,10 @@ class MainActivity : Activity() {
             card.addView(text(e.description, 18f))
         } else if (o.answer != null) {
             card.addView(text("Hishab gave ${entries.size} lines", 22f, bold = true))
+        } else if (r.total != null) {
+            // not sent: the total needs checking, or the Hishab model is not loaded
+            card.addView(text("৳ ${Receipt.fmt(r.total)}", 30f, bold = true))
+            card.addView(text(if (r.status == Receipt.Status.CHECK) "Not sent to Hishab" else "Hishab model not loaded", 18f))
         } else {
             card.addView(text("No total found", 24f, bold = true))
         }
@@ -243,7 +257,7 @@ class MainActivity : Activity() {
                 )
             })
         }
-        setBusy(false)
+        if (--pending == 0) setBusy(false)
     }
 
     private fun drawPage(o: Outcome) {
@@ -450,7 +464,7 @@ class MainActivity : Activity() {
     }
 
     private fun setBusy(busy: Boolean) = buttons.forEach { it.isEnabled = !busy }
-    private fun post(block: () -> Unit) = ui.post(block)
+    private fun post(block: () -> Unit) = ui.post { if (!destroyed) block() }
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 }

@@ -34,4 +34,10 @@ android {
 
 dependencies {
     implementation(project(":kiln"))
+    testImplementation("junit:junit:4.13.2")
+}
+
+// The rules (Receipt.kt) are plain Kotlin: their unit tests run on the desktop JVM.
+tasks.withType<Test>().configureEach {
+    testLogging { showStandardStreams = true }
 }
