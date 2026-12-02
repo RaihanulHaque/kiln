@@ -24,20 +24,24 @@ v0.3.0 added embedding models (text, images and audio); v0.3.1 fixes core select
 with no little cores; v0.4.0 adds speech to text (`kiln_transcribe`) with Whisper, Parakeet
 and Qwen3-ASR; v0.5.0 adds text to speech (`kiln_speak`) with Pocket TTS; v0.6.0 adds text
 recognition (`kiln_ocr`) with OCRia-nano-1, run on ggml without llama.cpp, and moves to llama.cpp 1.0.0 (OCR run on Linux x86, a Galaxy A17 5G and macOS (M4 Pro), and through Flutter on the A17;
-not yet on iOS or through Rust). The rest was run on 2026-10-12 and 2026-10-13 on the phones, the MacBook, the Linux
+not yet on iOS or through Rust). v0.7.0 (not released yet) lets embedding models such as
+EmbeddingGemma 2 answer `kiln_decide`, adds `kiln_decide_media` for decisions about photos and
+audio, and starts one thread per physical core on Linux machines with hyperthreading (run on
+Linux x86, with decision speeds and the Flutter EmbeddingGemma tests on the A17; not on macOS,
+the Pixel 8 or iOS). The rest was run on 2026-10-12 and 2026-10-13 on the phones, the MacBook, the Linux
 desktop and a Linux container. The iPhone row is still from
 v0.1.0, and the chat benchmarks were not repeated since v0.1.0:
 
 | platform | backend | what passed |
 |---|---|---|
 | Galaxy S26 Ultra (Snapdragon 8 Elite Gen 5, Android 17), v0.3.1 | llama.cpp CPU, 6 threads pinned | 319 C checks, 26 Flutter integration tests, example app, benchmarks; [profile](docs/devices/galaxy-s26-ultra.md) |
-| Galaxy A17 5G (Exynos 1330, Android 16), v0.6.0 | llama.cpp CPU; whisper.cpp CPU; OCR on the CPU | 603 C checks, 31 Flutter integration tests (3 skipped: speed) on 2026-11-25; [profile](docs/devices/galaxy-a17-5g.md) |
+| Galaxy A17 5G (Exynos 1330, Android 16), v0.6.0 | llama.cpp CPU; whisper.cpp CPU; OCR on the CPU | 603 C checks, 31 Flutter integration tests (3 skipped: speed) on 2026-11-25; at v0.7.0 decision speeds with `kiln-bench --decide` (d1-omni 470-690 ms, EmbeddingGemma 2 240-300 ms in Q8, 155 ms in Q4) and the Flutter EmbeddingGemma group (7 tests) on 2026-11-29; [profile](docs/devices/galaxy-a17-5g.md) |
 | Pixel 8 (Tensor G3, Android 16), v0.5.0 | llama.cpp CPU, 5 threads pinned; whisper.cpp CPU | 505 C checks, 26 Flutter integration tests (4 skipped); chat, decision and embedding benchmarks at v0.3.0 |
 | iPhone 16 Pro (A18 Pro, iOS 26.6), v0.1.0 | llama.cpp Metal | **In progress, not supported yet.** 7 of 9 Flutter integration tests at v0.1.0; not re-run since |
 | MacBook Pro M4 Pro, v0.6.0 | llama.cpp Metal; whisper.cpp Metal; OCR on the CPU | 603 C checks (35 of them OCR) on 2026-11-25; the English OCR test page in about 45 ms; chat benchmarks at v0.1.0 |
-| Ryzen 5 8500G desktop (Linux x86_64), v0.5.0 | llama.cpp and whisper.cpp CPU, 8 threads | 505 C checks, with Whisper, Parakeet and Pocket TTS (2026-10-14) |
-| Ryzen 5 8500G desktop, MacBook Pro M4 Pro and Pixel 8, Rust bindings (`rust/`) | the same, linked statically from Cargo (NDK on Android) | 11 Rust tests over the same models (chat, decision, embeddings, images, Whisper, Parakeet, Pocket TTS) on all three, 2026-10-15/16; iOS and Windows not tried |
-| Ryzen 5 8500G and M4 Pro desktop JVMs, Pixel 8 (Android 17): Kotlin API (`android/`) | the JNI glue, and the `.aar` built with the NDK | 12 Kotlin tests over the same models on both desktops; on the Pixel 8 the device test (load, probe, chat with LFM2.5 350M); 2026-10-15 |
+| Ryzen 5 8500G desktop (Linux x86_64), v0.7.0 | llama.cpp and whisper.cpp CPU; OCR on the CPU; 6 threads, one per core | 656 C checks (2026-12-02), with Whisper, Parakeet, Pocket TTS, OCR and decisions with EmbeddingGemma 2 |
+| Ryzen 5 8500G desktop, MacBook Pro M4 Pro and Pixel 8, Rust bindings (`rust/`) | the same, linked statically from Cargo (NDK on Android) | 11 Rust tests over the same models (chat, decision, embeddings, images, Whisper, Parakeet, Pocket TTS) on all three, 2026-10-15/16; 12 on the Ryzen at v0.7.0 (2026-12-02, with an image decision); iOS and Windows not tried |
+| Ryzen 5 8500G and M4 Pro desktop JVMs, Pixel 8 (Android 17): Kotlin API (`android/`) | the JNI glue, and the `.aar` built with the NDK | 12 Kotlin tests over the same models on both desktops (14 on the Ryzen at v0.7.0, 2026-12-02); on the Pixel 8 the device test (load, probe, chat with LFM2.5 350M); 2026-10-15 |
 | Pixel 8 (Android 17), React Native module (`react-native/`) | a new RN 0.87.1 app, release build, the package added by path | chat, cache reuse, stop, abort, Parakeet speech to text and Pocket TTS in the app (2026-10-15); 9 JS tests on macOS and Linux; embeddings and decisions not run in an app |
 | Linux arm64 (Ubuntu 24.04 in Docker on the M4 Pro), v0.5.0 | llama.cpp CPU, OpenMP; whisper.cpp CPU | 505 C checks (2026-10-13); at v0.4.0 Parakeet took 66 ms and Whisper base 577 ms for the 3-second clip on the CPU; at v0.3.0 also emulated x86_64 (319) and `KILN_CPU_MASK=3` |
 
@@ -54,7 +58,7 @@ through the C API on the M4 Pro only.
 v0.2.0 and is not part of the pub.dev package. Use Android for now.
 
 Not yet: MediaTek and older or mid-range Snapdragon phones, 4 GB RAM devices, x86 emulators.
-`kiln_flutter` 0.3.1 is on pub.dev as an Android-only package. The
+`kiln_flutter` 0.6.0 is on pub.dev as an Android-only package. The
 [release checklist](docs/RELEASE.md) lists what is still open.
 
 ## Quick start
@@ -306,6 +310,7 @@ tests/                       C test suite (host and device)
 flutter/kiln_flutter/        Flutter plugin, example app, integration test
 rust/                        Rust bindings: kiln-sys (generated) and kiln (safe API)
 android/                     Kotlin / Android library: JNI glue + Kotlin API, one libkiln_jni.so
+android/lekha, android/receipt  test apps: Lekha (OCR by hand), Hishab Receipt (receipt photo -> OCR -> Hishab)
 react-native/                React Native TurboModule (Android) over the Kotlin library, TypeScript API
 scripts/                     model download, adb runners, benchmarks, vendoring, iOS build, brand assets
 docs/                        concepts, codebase walkthrough, architecture, glossary, benchmarks
@@ -322,6 +327,7 @@ scripts/android-test.sh                                      # C suite on a phon
 cd flutter/kiln_flutter/example && flutter test integration_test -d <device>
 cd rust && cargo test --release                              # Rust bindings, same models
 cd android && ./gradlew :kiln:testDebugUnitTest              # Kotlin API on the desktop JVM, same models
+cd android && ./gradlew :receipt:testDebugUnitTest           # Hishab Receipt's rules on saved OCR lines, no model needed
 cd react-native && npm install && npm test                   # React Native JS layer against a fake native module
 ```
 
