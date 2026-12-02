@@ -125,8 +125,8 @@ Still wrong or unknown on:
 - 2+6 budget layouts: 2 fast threads may lose to 6 slow ones on bandwidth. Unknown without
   measuring.
 - chips whose cores differ but report one max frequency (§8): the probe sees identical cores,
-  builds no mask and does not pin. (SMT itself is handled since 2026-11-26: one thread per
-  physical core.)
+  builds no mask and does not pin. (SMT itself is handled since 2026-11-26 on Linux: one
+  thread per physical core. Run on Linux x86 only; not on macOS, Android or arm64 with SMT.)
 
 **Direction**: measure, don't assume. The probe gives candidate core sets (fastest cluster
 only, fastest two clusters, all-but-little, everything). On first run with a model, kiln can
@@ -205,15 +205,16 @@ What this shows:
 - Pinning made no difference on an idle desktop (44.6 unpinned, 44.5 pinned). On a busy one it
   matters a lot: with Zoom and a browser running, `fff` fell to about 6 tok/s while `3f` held 32.
 
-So on this chip the best set is one thread per physical core, and kiln's default of 8 unpinned
-threads only matches it because of the 8-thread cap. A 4-core / 8-thread laptop would get two
-workers per core. The probe change: count physical cores from
-`/sys/devices/system/cpu/cpu*/topology/core_id`, and do not trust max frequency to tell cores
-apart.
+So on this chip the best set is one thread per physical core. Before the change below, kiln's
+default of 8 unpinned threads only came close because of the 8-thread cap, and a 4-core / 8-thread
+laptop got two workers per core; now it gets four. Still to do: do not trust max frequency to
+tell cores apart.
 
 **Done for SMT on 2026-11-26** (`one_per_core_mask` in `src/probe/fast_cores.h`). The probe reads each
 cpu's `topology/thread_siblings_list` (not `core_id`: some ARM kernels number cores per cluster);
-when two cpus share a core it counts one thread per core.
+when two cpus share a core it counts one thread per core. This needs every cpu's sibling list:
+if one cannot be read, the probe changes nothing, and a fast-core mask may then still hold both
+threads of a core. Only the first 64 cpus are read.
 With all cores alike it does not pin: six threads held to cpus 0-5 made Parakeet's decoder 30%
 slower (any other thread on the machine stops one of them, and each of the decoder's small
 graphs waits for it), while six unpinned threads were the fastest of the three. Where a fast-core

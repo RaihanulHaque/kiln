@@ -101,6 +101,14 @@ static void test_core_selection() {
     // a core id that could not be read turns the rule off
     CHECK(one_per_core_mask({0, 1, -1, 1}) == 0, "unknown core id");
     CHECK(one_per_core_mask({}) == 0, "no cpus");
+    // within a fast mask: the fast cpus 1, 3 and 5 share their cores only with cpus that are not
+    // fast, so nothing to drop (0: the probe keeps the mask as it is)
+    CHECK(one_per_core_mask({0, 0, 2, 2, 4, 4}, 0x2aull) == 0, "fast cpus on separate cores");
+    // the same with cpu 4 fast as well: cpus 4 and 5 share a core, cpu 4 stays
+    CHECK(one_per_core_mask({0, 0, 2, 2, 4, 4}, 0x3aull) == 0x1aull, "fast siblings, mask=%llx",
+          (unsigned long long)one_per_core_mask({0, 0, 2, 2, 4, 4}, 0x3aull));
+    // within a fast mask that holds both siblings of a core: keep the lower one
+    CHECK(one_per_core_mask({0, 1, 0, 1}, 0xfull) == 0x3ull, "both siblings fast");
     // the 8500G end to end: no fast mask (all clocks equal), so 6 threads and no pinning
     CHECK(default_thread_count(12, 6, false) == 6, "8500G threads=%d", default_thread_count(12, 6, false));
 }

@@ -2,15 +2,16 @@
 
 ## Unreleased (0.6.0)
 
-- **One thread per physical core on x86 with SMT.** The probe counted hardware threads as cores,
+- **One thread per physical core on Linux with SMT.** The probe counted hardware threads as cores,
   so on the Ryzen 5 8500G (6 cores, 12 threads) kiln started 8 threads and two cores ran two each.
-  It now reads which cpus share a core (`thread_siblings_list`) and counts one thread per core (6 there); a chip
-  with a fast-core mask keeps one cpu per core in it. Cores that are all alike are still not
-  pinned: pinning six threads to six cpus made Parakeet's decoder 30% slower. Parakeet runs 20%
-  faster on that machine (90x to 108x real time on 400 LibriSpeech clips); chat is unchanged
-  (46 to 48 tok/s for Qwen3.5 0.8B). Phones and Apple silicon have no SMT, so nothing changes
-  there; unit tests cover the 8500G layout, adjacent siblings and a phone. Run on
-  Linux x86 only. No ABI change. `docs/CPU.md` §8 has the numbers.
+  On Linux it now reads which cpus share a core (`thread_siblings_list`) and counts one thread per
+  core (6 there); a chip with a fast-core mask keeps one cpu per core in it. Cores that are all
+  alike are still not pinned: pinning six threads to six cpus made Parakeet's decoder 30% slower.
+  On that machine Parakeet runs 20% faster (90x to 108x real time on 400 LibriSpeech clips) and
+  chat stays at the memory wall (Qwen3.5 0.8B 36.5-47.0 tok/s before, 46.3-48.6 after; LFM2.5
+  350M level). Run on Linux x86 only. Phones and Apple silicon have no SMT, so the probe should
+  give the same answer there; that was checked with unit tests of their layouts, not on the
+  devices. No ABI change. `docs/CPU.md` §8 has the numbers.
 
 - **Text recognition: `kiln_ocr` with OCRia-nano-1.** A new call reads the printed text in an
   image (jpg, png, bmp, gif; a path or the bytes) and hands over each line with its box, its four

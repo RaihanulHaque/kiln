@@ -160,8 +160,9 @@ void probe_cpu(kiln_device_info& d) {
         // six cpus slowed Parakeet's decoder by 30% on the 8500G: any other thread on the machine
         // stops one of them, and every small graph waits for it. Unpinned, the idle siblings take
         // that work.
+        // With a fast-core mask, the choice is made among the mask's cpus, so every fast core keeps one.
         const uint64_t per_core = one_per_core_mask(core);
-        if (per_core && mask) mask &= per_core;
+        if (mask) { const uint64_t m = one_per_core_mask(core, mask); if (m) mask = m; }
         if (mask) { d.cpu_fast_mask = mask; d.cpu_big_cores = __builtin_popcountll(mask); }
         else if (per_core) d.cpu_big_cores = __builtin_popcountll(per_core);
     }
