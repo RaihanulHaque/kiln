@@ -10,6 +10,7 @@ import com.facebook.react.bridge.WritableMap
 import dev.kiln.Backend
 import dev.kiln.ChatOptions
 import dev.kiln.ContextParams
+import dev.kiln.Decision
 import dev.kiln.DecisionOption
 import dev.kiln.EmbedKind
 import dev.kiln.EmbedOptions
@@ -251,27 +252,36 @@ class KilnModule(context: ReactApplicationContext) : NativeKilnSpec(context) {
     }
 
     override fun decide(context: Double, state: String?, question: ReadableMap, promise: Promise) = cancelGuard(context).let { cancelled -> run(promise) { guarded(cancelled) {
-        val opts = question.getArray("options")
-        val q = Question(
-            id = question.getString("id") ?: "",
-            type = when (question.getString("type")) {
+        ctx(context).decide(state, question.toQuestion()).toMap()
+    } } }
+
+    override fun decideMedia(context: Double, text: String?, media: ReadableArray, question: ReadableMap, promise: Promise) = cancelGuard(context).let { cancelled -> run(promise) { guarded(cancelled) {
+        val items = List(media.size()) { media.getMap(it)!!.toMedia() }
+        ctx(context).decideMedia(items, question.toQuestion(), text).toMap()
+    } } }
+
+    private fun ReadableMap.toQuestion(): Question {
+        val opts = getArray("options")
+        return Question(
+            id = getString("id") ?: "",
+            type = when (getString("type")) {
                 "choice" -> QuestionType.CHOICE
                 "score" -> QuestionType.SCORE
                 else -> QuestionType.YES_NO
             },
-            instructions = question.getString("instructions") ?: "",
+            instructions = getString("instructions") ?: "",
             options = List(opts?.size() ?: 0) { i ->
                 val o = opts!!.getMap(i)
                 DecisionOption(o?.str("key"), o?.str("description"))
             },
         )
-        val d = ctx(context).decide(state, q)
-        Arguments.createMap().apply {
-            putArray("probs", Arguments.createArray().apply { d.probs.forEach { pushDouble(it.toDouble()) } })
-            putInt("best", d.best); putDouble("value", d.value.toDouble()); putDouble("confidence", d.confidence.toDouble())
-            putInt("promptTokens", d.promptTokens); putDouble("ms", d.ms)
-        }
-    } } }
+    }
+
+    private fun Decision.toMap() = Arguments.createMap().apply {
+        putArray("probs", Arguments.createArray().apply { probs.forEach { pushDouble(it.toDouble()) } })
+        putInt("best", best); putDouble("value", value.toDouble()); putDouble("confidence", confidence.toDouble())
+        putInt("promptTokens", promptTokens); putDouble("ms", ms)
+    }
 
     override fun embed(context: Double, text: String, options: ReadableMap, promise: Promise) = cancelGuard(context).let { cancelled ->
         run(promise) { guarded(cancelled) { ctx(context).embed(text, options.toEmbedOptions()).toMap() } }

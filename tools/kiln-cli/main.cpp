@@ -16,10 +16,11 @@ static void usage() {
         "  --chat   interactive multi-turn REPL (shows KV prefix reuse per turn)\n"
         "  --think  enable reasoning on models that support it; reasoning is printed dimmed\n"
         "  --think-budget N  like --think, but close the reasoning block after N tokens so the model answers\n"
-        "decision models:\n"
+        "decision models, and embedding models (which match the state with each option's description):\n"
         "       kiln-cli -m model.gguf --state \"text\" --ask noul|choice|score \"question\" [-o \"key=description\"]...\n"
+        "       kiln-cli -m embedding.gguf --mmproj projector.gguf --media photo.jpg --ask choice \"question\" -o ... (decide on an image)\n"
         "  -o       one option: a choice (key=description), a score level (description, lowest first),\n"
-        "           or for noul what yes / no mean (yes=..., no=...)\n"
+        "           or for noul what yes / no mean (yes=..., no=...; an embedding model needs both)\n"
         "embedding models:\n"
         "       kiln-cli -m model.gguf --embed \"text\" [--embed \"text\"]... [--query \"text\"] [--dim N]\n"
         "       kiln-cli -m model.gguf --mmproj projector.gguf --media file [--media file]... [--query \"text\"]\n"
@@ -249,7 +250,7 @@ int main(int argc, char** argv) {
         return failed ? 1 : 0;
     }
 
-    if (!embed_texts.empty() || !embed_media.empty() || !embed_query.empty()) {
+    if (ask.empty() && (!embed_texts.empty() || !embed_media.empty() || !embed_query.empty())) {
         kiln_embed_options eo = kiln_embed_options_default();
         eo.dimensions = embed_dim;
         const int dim = embed_dim > 0 ? embed_dim : mi.n_embd;
@@ -315,7 +316,12 @@ int main(int argc, char** argv) {
         kiln_decision_question q = {"question", qt, ask.c_str(), opts.data(), (int32_t)opts.size()};
         std::vector<float> probs(opts.size() + 2);
         kiln_decision_answer ans;
-        if (kiln_decide(c, state.empty() ? nullptr : state.c_str(), &q, probs.data(), (int32_t)probs.size(), &ans) != KILN_OK) {
+        std::vector<kiln_media> items;
+        for (const std::string& f : embed_media) items.push_back({f.c_str(), nullptr, 0});
+        const char* st = state.empty() ? nullptr : state.c_str();
+        const kiln_status ds = items.empty() ? kiln_decide(c, st, &q, probs.data(), (int32_t)probs.size(), &ans)
+                                             : kiln_decide_media(c, st, items.data(), (int32_t)items.size(), &q, probs.data(), (int32_t)probs.size(), &ans);
+        if (ds != KILN_OK) {
             fprintf(stderr, "decide failed: %s\n", kiln_last_error()); return quit(1);
         }
         for (int32_t i = 0; i < ans.n_probs; ++i) {

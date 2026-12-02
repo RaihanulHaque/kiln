@@ -435,7 +435,8 @@ class KilnBindings {
 
   /// state: the text the question is about; may be NULL. probs receives one probability per
   /// option (2 for noul) and must hold at least that many. Blocking.
-  /// Returns KILN_ERR_NOT_SUPPORTED on a model that is not a decision model.
+  /// Works on decision models and embedding models (see above); returns KILN_ERR_NOT_SUPPORTED
+  /// on any other model. An embedding model needs a non-empty state.
   kiln_status kiln_decide(
     ffi.Pointer<kiln_context> c,
     ffi.Pointer<ffi.Char> state,
@@ -625,6 +626,64 @@ class KilnBindings {
           ffi.Pointer<ffi.Float>,
           int,
           ffi.Pointer<kiln_embed_stats>,
+        )
+      >();
+
+  /// Like kiln_decide, with images and / or audio as the state: "is this photo a receipt?".
+  /// Embedding models only, after kiln_model_load_projector; text is optional and placed as in
+  /// kiln_embed_media. answer->prompt_tokens counts the media tokens too.
+  /// Returns KILN_ERR_NOT_SUPPORTED on a decision model (d1-omni reads text only) and on a model
+  /// without a projector.
+  kiln_status kiln_decide_media(
+    ffi.Pointer<kiln_context> c,
+    ffi.Pointer<ffi.Char> text,
+    ffi.Pointer<kiln_media> media,
+    int n_media,
+    ffi.Pointer<kiln_decision_question> question,
+    ffi.Pointer<ffi.Float> probs,
+    int probs_cap,
+    ffi.Pointer<kiln_decision_answer> answer,
+  ) {
+    return kiln_status.fromValue(
+      _kiln_decide_media(
+        c,
+        text,
+        media,
+        n_media,
+        question,
+        probs,
+        probs_cap,
+        answer,
+      ),
+    );
+  }
+
+  late final _kiln_decide_mediaPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<kiln_context>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<kiln_media>,
+            ffi.Int32,
+            ffi.Pointer<kiln_decision_question>,
+            ffi.Pointer<ffi.Float>,
+            ffi.Int32,
+            ffi.Pointer<kiln_decision_answer>,
+          )
+        >
+      >('kiln_decide_media');
+  late final _kiln_decide_media = _kiln_decide_mediaPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<kiln_context>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<kiln_media>,
+          int,
+          ffi.Pointer<kiln_decision_question>,
+          ffi.Pointer<ffi.Float>,
+          int,
+          ffi.Pointer<kiln_decision_answer>,
         )
       >();
 
@@ -904,7 +963,7 @@ final class kiln_device_info extends ffi.Struct {
   @ffi.Int32()
   external int cpu_big_cores;
 
-  /// bitmask of those cores (bit i = cpu i); 0 = no affinity info (kiln does not pin)
+  /// bitmask of those cores (bit i = cpu i); 0 = kiln does not pin (no affinity info, or all cores alike)
   @ffi.Uint64()
   external int cpu_fast_mask;
 
@@ -1174,6 +1233,19 @@ final class kiln_gen_stats extends ffi.Struct {
 /// A decision model (kiln_model_info.is_decision_model) does not write text. It reads a
 /// state and one typed question and returns a probability per option, in one forward pass.
 /// Supported today: LFM2 d1-omni, text state only (no images or audio).
+///
+/// An embedding model (kiln_model_info.is_embedding_model) answers the same questions another
+/// way: each option's description is turned into a vector, once per question, and compared with
+/// the state's vector; the closest option wins. Only the state is read on each call, so a call
+/// costs the same with 2 options or 100. It also takes images and audio (kiln_decide_media).
+/// What differs from a decision model:
+/// - options are matched by their description (or their key when there is none), so write
+/// each one as a full phrase ("Refunds, invoices or charges on the card"); instructions are
+/// not read. noul needs a description for both yes and no.
+/// - the first call with a new question also embeds its options; the context keeps the
+/// vectors of the last 8 questions.
+/// - accuracy is lower on general questions (topic, sentiment) and the probabilities are less
+/// well calibrated; see docs/DECISIONS.md for measurements. Tested with EmbeddingGemma 2.
 enum kiln_question_type {
   /// yes / no
   KILN_QUESTION_NOUL(0),
@@ -1647,7 +1719,7 @@ typedef kiln_log_cb = ffi.Pointer<ffi.NativeFunction<kiln_log_cbFunction>>;
 
 const int KILN_VERSION_MAJOR = 0;
 
-const int KILN_VERSION_MINOR = 6;
+const int KILN_VERSION_MINOR = 7;
 
 const int KILN_VERSION_PATCH = 0;
 

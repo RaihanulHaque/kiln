@@ -194,6 +194,7 @@ export interface Spec extends TurboModule {
   ): Promise<NativeGenStats>;
   generate(context: number, requestId: number, prompt: string, sampling: NativeSampling): Promise<NativeGenStats>;
   decide(context: number, state: string | null, question: NativeQuestion): Promise<NativeDecision>;
+  decideMedia(context: number, text: string | null, media: NativeMedia[], question: NativeQuestion): Promise<NativeDecision>;
   embed(context: number, text: string, options: NativeEmbedOptions): Promise<NativeEmbedding>;
   embedMedia(context: number, text: string | null, media: NativeMedia[], options: NativeEmbedOptions): Promise<NativeEmbedding>;
   transcribe(context: number, requestId: number, audio: NativeMedia, options: NativeTranscribeOptions): Promise<NativeTranscript>;

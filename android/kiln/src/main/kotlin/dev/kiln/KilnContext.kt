@@ -104,12 +104,35 @@ class KilnContext internal constructor(private val model: KilnModel, handle: Lon
         GenStats.of(stats)
     }
 
-    /** Decision models: the probability of each answer to one typed question about [state]. */
+    /**
+     * Decision models: the probability of each answer to one typed question about [state].
+     * Embedding models answer too, by matching [state] with each option's description; they
+     * need a state, and descriptions for both yes and no (see kiln_decide in kiln.h).
+     */
     fun decide(state: String?, question: Question): Decision = call { h ->
         val probs = FloatArray(maxOf(question.options.size, 2))
         val a = DoubleArray(6)
         Native.decide(
             h, state.utf8OrNull(), question.id.utf8(), question.type.ordinal, question.instructions.utf8(),
+            Array(question.options.size) { question.options[it].key.utf8OrNull() },
+            Array(question.options.size) { question.options[it].description.utf8OrNull() },
+            probs, a,
+        )
+        Decision(probs.copyOf(a[0].toInt()), a[1].toInt(), a[2].toFloat(), a[3].toFloat(), a[4].toInt(), a[5])
+    }
+
+    /**
+     * Embedding models with a projector: [decide] with images and / or audio as what the
+     * question is about, and optional [text] placed as in [embedMedia].
+     */
+    @JvmOverloads
+    fun decideMedia(media: List<Media>, question: Question, text: String? = null): Decision = call { h ->
+        require(media.isNotEmpty()) { "decideMedia needs at least one media item; use decide for text alone" }
+        val probs = FloatArray(maxOf(question.options.size, 2))
+        val a = DoubleArray(6)
+        Native.decideMedia(
+            h, text.utf8OrNull(), Array(media.size) { media[it].pathBytes() }, Array(media.size) { media[it].dataBytes() },
+            question.id.utf8(), question.type.ordinal, question.instructions.utf8(),
             Array(question.options.size) { question.options[it].key.utf8OrNull() },
             Array(question.options.size) { question.options[it].description.utf8OrNull() },
             probs, a,

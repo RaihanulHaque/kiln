@@ -37,6 +37,11 @@ internal object Native {
         keys: Array<ByteArray?>, descriptions: Array<ByteArray?>, probs: FloatArray, answer: DoubleArray,
     )
 
+    @JvmStatic external fun decideMedia(
+        ctx: Long, text: ByteArray?, paths: Array<ByteArray?>, datas: Array<ByteArray?>, id: ByteArray, type: Int, instructions: ByteArray,
+        keys: Array<ByteArray?>, descriptions: Array<ByteArray?>, probs: FloatArray, answer: DoubleArray,
+    )
+
     @JvmStatic external fun embed(
         ctx: Long, text: ByteArray, kind: Int, title: ByteArray?, dims: Int, normalize: Boolean, out: FloatArray, stats: DoubleArray,
     ): Int

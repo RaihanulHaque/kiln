@@ -39,7 +39,7 @@ class ModelsTest {
     fun probeVersionAndDefaults() {
         val d = Kiln.probeDevice()
         assertTrue("$d", d.cpuCores > 0 && d.cpuBigCores > 0 && d.ramTotalBytes > 0)
-        assertEquals("0.6.0", Kiln.version)
+        assertEquals("0.7.0", Kiln.version)
         // the Kotlin defaults are kiln's defaults
         val n = Native.defaults()
         val s = Sampling()
@@ -288,6 +288,16 @@ class ModelsTest {
                 assertTrue(dot(q.vector, red.vector) > dot(q.vector, blue.vector))
                 val mixed = ctx.embedMedia("A shape $MEDIA_MARKER on white", listOf(Media.File(media("red_circle.png"))))
                 assertTrue(mixed.stats.tokens > red.stats.tokens)
+
+                // an embedding model as a decision model: text, then an image
+                val shape = Question(
+                    "shape", QuestionType.CHOICE, "Which shape is it?",
+                    listOf(DecisionOption("circle", "A red circle."), DecisionOption("square", "A blue square.")),
+                )
+                assertEquals(0, ctx.decide("a round red disc", shape).best)
+                val d = ctx.decideMedia(listOf(Media.File(media("blue_square.png"))), shape)
+                assertEquals(1, d.best)
+                assertEquals(1f, d.probs.sum(), 1e-3f)
             }
         }
     }

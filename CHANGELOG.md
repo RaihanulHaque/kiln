@@ -1,7 +1,40 @@
 # Changelog
 
-## Unreleased (0.6.0)
+## 0.7.0 (unreleased)
 
+Where it was run: `kiln-tests models` gives 647 passed on Linux x86 (Ryzen 5 8500G) on 2026-11-29,
+and 656 with the SMT change below on 2026-12-02;
+`cargo test` (12 model tests), the Kotlin host tests through Gradle (14) and the React Native JS
+tests (9) pass there too. On the Galaxy A17 5G, `kiln-bench --decide` (new) measured speed only:
+- **d1-omni:** 470-690 ms per question.
+- **EmbeddingGemma 2:** 240-300 ms in Q8, 155 ms in Q4.
+- **A picture decision:** 6-7 s.
+
+The Flutter integration test's EmbeddingGemma group (7 tests, `KILN_MEDIA` on, the new decide and
+decideMedia among them) passed on the A17 too. Not run at 0.7.0: the full Flutter suite, `kiln-tests` on a
+phone, macOS, iOS.
+
+- **Embedding models answer `kiln_decide`.** EmbeddingGemma 2 (and other embedding models)
+  now answer typed questions the way MediaPipe's Decision Maker does. Each option's description
+  is embedded once per question and kept in the context (the last 8 questions); each call embeds
+  only the state and picks the closest option. Two corrections are applied for a text state:
+  whitening and an empty-state prior. Against d1-omni on four public sets (`docs/DECISIONS.md`):
+  - **Accuracy:** lower on topic and sentiment (AG News 71.8 vs 88.0%, SST-2 83.6 vs 89.1%),
+    level or better on many options and on ratings (Banking77 86.7 vs 85.3% on the same 300 questions, Yelp 61.4 vs 60.4%).
+  - **Speed:** 3x to 120x faster, since a call reads the state only (15 ms with 77 options against
+    1.8 s).
+  - **Probabilities:** less well calibrated.
+  - **Options:** matched by their description (the instructions are not read), so a yes / no
+    question needs a description for both answers.
+- **`kiln_decide_media`: decisions about images and audio.** With the projector loaded, the state
+  can be a photo or a clip, with optional text. 90.0% on the 37 breeds of Oxford-IIIT Pet, 0.54 s
+  per photo on the Ryzen. d1-omni returns `KILN_ERR_NOT_SUPPORTED` (it reads text only).
+  ABI change (a new function): version 0.7.0.
+  - **Bindings:** regenerated for Rust and Flutter.
+  - **`decide_media` / `decideMedia`:** added to Rust, Flutter, Kotlin and React Native.
+  - **`kiln-bench --decide`:** runs the decision questions on an embedding model, and with
+    `--mmproj`, `--media-calls` questions about each `--media` file per run (default 5).
+  - **CLI:** `kiln-cli -m embeddinggemma-2.gguf --mmproj mmproj.gguf --media photo.jpg --ask choice "..." -o key=description`.
 - **One thread per physical core on Linux with SMT.** The probe counted hardware threads as cores,
   so on the Ryzen 5 8500G (6 cores, 12 threads) kiln started 8 threads and two cores ran two each.
   On Linux it now reads which cpus share a core (`thread_siblings_list`) and counts one thread per
@@ -12,6 +45,16 @@
   350M level). Run on Linux x86 only. Phones and Apple silicon have no SMT, so the probe should
   give the same answer there; that was checked with unit tests of their layouts, not on the
   devices. No ABI change. `docs/CPU.md` §8 has the numbers.
+
+## 0.6.0 (2026-11-25)
+
+Released as `kiln_flutter` 0.6.0 on pub.dev. Where it was run: `kiln-tests models` gives 603
+passed on Linux x86 (Ryzen 5 8500G), the Galaxy A17 5G and macOS (M4 Pro, Metal); the Flutter
+integration test gives 31 passed and 3 skipped (the speed group) on the Galaxy A17 5G with
+`KILN_MEDIA` and `KILN_SPEECH` on. Not run at 0.6.0: the Pixel 8, Linux arm64, iOS.
+
+- **Flutter: `KilnContext.ocr`** wraps `kiln_ocr` (lines, boxes, corners, confidence, stats).
+  The Hishab app uses it to scan shop receipts.
 
 - **Text recognition: `kiln_ocr` with OCRia-nano-1.** A new call reads the printed text in an
   image (jpg, png, bmp, gif; a path or the bytes) and hands over each line with its box, its four
@@ -44,7 +87,10 @@
   Galaxy A17 5G (0.70 s before), all nine lines right; the Bengali page right but for one joined
   letter (মূল্য read as "মূলয", the model's own reading). `kiln-tests models`: 603 passed on Linux
   x86 (35 of them OCR) and on the Galaxy A17 5G (Exynos 1330); Kotlin host tests 14 passed,
-  Rust 17. Not yet verified: macOS, iOS, Flutter and Rust calls, the Kotlin binding on a phone.
+  Rust 17. Also 603 passed on macOS (M4 Pro, Metal for llama.cpp and whisper.cpp; OCR runs on
+  the CPU) on 2026-11-25, and `kiln-cli --ocr` read the English test page in 39 to 46 ms there
+  (detect about 22 ms, read about 20 ms), all nine lines right.
+  Not yet verified: iOS, Flutter and Rust calls, the Kotlin binding on a phone.
 
 - **llama.cpp 1.0.0.** llama.cpp moved to the `v1.0.0` tag (b1b770d, 2026-11-13) and
   whisper.cpp to `v1.9.6` (96ec4d98); both pin ggml 1.0.0 and their `ggml/` folders match, so
@@ -61,7 +107,8 @@
   `docs/devices/galaxy-a17-5g.md`). The bindings on Linux x86: Rust 17 tests (cargo builds
   llama.cpp 1.0.0 itself), Kotlin 13 host tests, React Native codegen, typecheck and 9 tests;
   the Flutter example app builds, its integration test was not run.
-  Not yet verified: macOS (Metal), the Pixel 8, Linux arm64, iOS.
+  macOS (M4 Pro, Metal): 603 passed on 2026-11-25 with the OCR entry above, which includes these
+  checks. Not yet verified: the Pixel 8, Linux arm64, iOS.
 - **LFM3 chat models load.** llama.cpp moved to 1b4554ef (2026-10-27, LFM3 support) and
   whisper.cpp to 21ba6d26; both pin ggml 0.27.0. llama.cpp now returns a rendered chat prompt
   as parts (template text and user input) instead of one string; kiln joins them into the
