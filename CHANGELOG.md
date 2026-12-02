@@ -2,7 +2,8 @@
 
 ## 0.7.0 (unreleased)
 
-Where it was run: `kiln-tests models` gives 647 passed on Linux x86 (Ryzen 5 8500G) on 2026-11-29;
+Where it was run: `kiln-tests models` gives 647 passed on Linux x86 (Ryzen 5 8500G) on 2026-11-29,
+and 656 with the SMT change below on 2026-12-02;
 `cargo test` (12 model tests), the Kotlin host tests through Gradle (14) and the React Native JS
 tests (9) pass there too. On the Galaxy A17 5G, `kiln-bench --decide` (new) measured speed only:
 - **d1-omni:** 470-690 ms per question.
@@ -34,6 +35,16 @@ phone, macOS, iOS.
   - **`kiln-bench --decide`:** runs the decision questions on an embedding model, and with
     `--mmproj`, `--media-calls` questions about each `--media` file per run (default 5).
   - **CLI:** `kiln-cli -m embeddinggemma-2.gguf --mmproj mmproj.gguf --media photo.jpg --ask choice "..." -o key=description`.
+- **One thread per physical core on Linux with SMT.** The probe counted hardware threads as cores,
+  so on the Ryzen 5 8500G (6 cores, 12 threads) kiln started 8 threads and two cores ran two each.
+  On Linux it now reads which cpus share a core (`thread_siblings_list`) and counts one thread per
+  core (6 there); a chip with a fast-core mask keeps one cpu per core in it. Cores that are all
+  alike are still not pinned: pinning six threads to six cpus made Parakeet's decoder 30% slower.
+  On that machine Parakeet runs 20% faster (90x to 108x real time on 400 LibriSpeech clips) and
+  chat stays at the memory wall (Qwen3.5 0.8B 36.5-47.0 tok/s before, 46.3-48.6 after; LFM2.5
+  350M level). Run on Linux x86 only. Phones and Apple silicon have no SMT, so the probe should
+  give the same answer there; that was checked with unit tests of their layouts, not on the
+  devices. No ABI change. `docs/CPU.md` §8 has the numbers.
 
 ## 0.6.0 (2026-11-25)
 
