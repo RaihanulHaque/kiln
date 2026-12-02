@@ -290,6 +290,6 @@ the Pixel 8 (`--dart-define=KILN_MEDIA=true` for the image and audio test). Stil
 - iOS, as for everything else.
 
 Known gaps: speech models take one clip per call, from a file or file bytes, and the clip has to fit in the context; embedding models take one input per call; no video, no raw pixels or samples
-(files or file bytes only); images and audio are for embedding models only, not chat. Decision models take a text state only (no images or audio,
-only the lfm2-d1-omni family); the probe trusts max frequency
+(files or file bytes only); images and audio are for embedding models only, not chat. d1-omni decides on a text state only; images and audio
+need an embedding model and its projector (`kiln_decide_media`, 0.7.0); the probe trusts max frequency
 to tell cores apart (`docs/CPU.md` §8).
