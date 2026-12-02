@@ -540,13 +540,35 @@ void main() {
       expect(unscaled.similarity(raw), closeTo(1, 1e-4));
     });
 
+    test('answers typed questions by matching descriptions', () async {
+      final intent = KilnQuestion.choice('What does the customer want?', const [
+        KilnOption('billing', 'Refunds, invoices, or charges on the card.'),
+        KilnOption('technical', 'The app crashes, login errors, or broken features.'),
+        KilnOption('lost_card', 'A lost or stolen card that must be blocked.'),
+      ]);
+      final d = await ctx.decide(intent, state: 'Every time I open the app it closes straight away.');
+      // ignore: avoid_print
+      print('embedding decision: $d');
+      expect(d.bestKey, 'technical');
+      expect(d.probabilities.reduce((a, b) => a + b), closeTo(1, 1e-3));
+      final again = await ctx.decide(intent, state: 'Every time I open the app it closes straight away.');
+      expect(again.probabilities, d.probabilities); // options come from the context's cache
+
+      final positive = KilnQuestion.yesNo('Is this review positive?',
+          yes: 'A positive review: the writer liked the movie.', no: 'A negative review: the writer disliked the movie.');
+      expect((await ctx.decide(positive, state: 'A wonderful film, I loved every minute.')).value, greaterThan(0.5));
+      expect((await ctx.decide(positive, state: 'Boring and far too long.')).value, lessThan(0.5));
+    });
+
     test('bad input and wrong calls fail cleanly', () async {
       Matcher status(String name) => throwsA(isA<KilnException>().having((e) => e.status.name, 'status', name));
       await expectLater(ctx.embed('text', dimensions: 769), status('KILN_ERR_INVALID_ARG'));
       await expectLater(ctx.embed(List.filled(400, 'a long sentence about nothing').join(' ')), status('KILN_ERR_CONTEXT_FULL'));
       await expectLater(ctx.embedMedia([KilnMedia.bytes(redCirclePng)]), status('KILN_ERR_NOT_SUPPORTED')); // no projector yet
       expect(() => ctx.embedMedia(const []), throwsArgumentError);
-      await expectLater(ctx.decide(KilnQuestion.yesNo('Is this a question?')), status('KILN_ERR_NOT_SUPPORTED'));
+      // an embedding model answers by description: yes / no needs both meanings
+      await expectLater(ctx.decide(KilnQuestion.yesNo('Is this a question?'), state: 'Why?'), status('KILN_ERR_INVALID_ARG'));
+      expect(() => ctx.decideMedia(KilnQuestion.yesNo('Is this a question?'), const []), throwsArgumentError);
       final gen = ctx.chat([const KilnChatMessage.user('hi')]);
       await expectLater(gen.stats, status('KILN_ERR_NOT_SUPPORTED'));
       // the context is usable again afterwards
@@ -602,6 +624,11 @@ void main() {
           status('KILN_ERR_INVALID_ARG'));
       await expectLater(ctx.embedMedia([KilnMedia.bytes(Uint8List.fromList(List.filled(64, 7)))]), status('KILN_ERR_INVALID_ARG'));
       await expectLater(m.loadProjector(p.path), status('KILN_ERR_INVALID_ARG')); // already loaded
+
+      // a decision about a picture
+      final shape = KilnQuestion.choice('Which shape is it?', const [KilnOption('circle', 'A red circle.'), KilnOption('square', 'A blue square.')]);
+      expect((await ctx.decideMedia(shape, [KilnMedia.bytes(redCirclePng)])).bestKey, 'circle');
+      expect((await ctx.decideMedia(shape, [KilnMedia.bytes(blueSquarePng)])).bestKey, 'square');
     }, timeout: const Timeout(Duration(minutes: 15)));
   });
 
@@ -735,5 +762,62 @@ void main() {
         await m.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  group('OCR (OCRia-nano-1)', () {
+    // The model's license is not open and nothing hosts it: convert it with
+    // scripts/fetch_models.sh --ocr and adb push models/ocria-nano-1.gguf into the app's folder.
+    // `flutter test` reinstalls the app and wipes that folder, so push while the run is still
+    // downloading LFM2.5 in setUpAll (wait for the folder to appear, then push).
+    test('reads the printed test page', () async {
+      final f = model('ocria-nano-1.gguf');
+      if (f == null) {
+        markTestSkipped('push ocria-nano-1.gguf into ${dir.path} (scripts/fetch_models.sh --ocr makes it)');
+        return;
+      }
+      final m = await kiln.loadModel(f.path);
+      try {
+        expect(m.info.isOcrModel, isTrue);
+        final ctx = await m.createContext();
+        try {
+          final r = await ctx.ocr(KilnMedia.bytes(ocrEnglishPng));
+          // ignore: avoid_print
+          print('ocr: ${r.stats}\n${r.text}');
+          expect(r.lines, hasLength(9));
+          expect(r.lines.first.text, 'Invoice No. 2026-1125');
+          expect(r.text, contains('Total due: BDT 205.50'));
+          expect(r.lines.every((l) => l.confidence > 0.9), isTrue);
+          expect(r.lines.first.quad, hasLength(8));
+          expect(r.lines.first.script, KilnOcrScript.latin);
+          expect(r.stats.width, 1400);
+          expect(r.stats.upsideDown, isFalse);
+          // from a file too, the same text
+          final file = File('${dir.path}/ocr_english.png')..writeAsBytesSync(ocrEnglishPng);
+          expect((await ctx.ocr(KilnMedia.file(file.path))).text, r.text);
+          // a high bar drops every line; not an image is refused
+          expect((await ctx.ocr(KilnMedia.bytes(ocrEnglishPng), minConfidence: 1.01)).lines, isEmpty);
+          Matcher status(String name) => throwsA(isA<KilnException>().having((e) => e.status.name, 'status', name));
+          await expectLater(ctx.ocr(KilnMedia.bytes(speechTrainWav)), status('KILN_ERR_INVALID_ARG'));
+          await ctx.dispose();
+        } catch (_) {
+          await ctx.dispose();
+          rethrow;
+        }
+      } finally {
+        await m.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
+    test('ocr on a chat model is refused', () async {
+      final m = await kiln.loadModel(model(lfm)!.path);
+      final ctx = await m.createContext();
+      try {
+        await expectLater(ctx.ocr(KilnMedia.bytes(ocrEnglishPng)),
+            throwsA(isA<KilnException>().having((e) => e.status.name, 'status', 'KILN_ERR_NOT_SUPPORTED')));
+      } finally {
+        await ctx.dispose();
+        await m.dispose();
+      }
+    });
   });
 }

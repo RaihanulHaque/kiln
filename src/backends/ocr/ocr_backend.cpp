@@ -268,7 +268,7 @@ public:
 
     kiln_status reset() override { return KILN_OK; }
     kiln_status generate(const kiln::RenderedPrompt&, const kiln_sampling_params&, kiln_token_cb, void*, kiln_gen_stats*) override { return not_supported(); }
-    kiln_status decide(const char*, const kiln_decision_question&, float*, int32_t, kiln_decision_answer&) override { return not_supported(); }
+    kiln_status decide(const char*, const kiln_media*, int32_t, const kiln_decision_question&, float*, int32_t, kiln_decision_answer&) override { return not_supported(); }
     kiln_status embed(const char*, const kiln_media*, int32_t, const kiln_embed_options&, float*, int32_t, kiln_embed_stats&) override { return not_supported(); }
     kiln_status transcribe(const kiln::RenderedPrompt&, const kiln_transcribe_options&, const kiln_media&, kiln_token_cb, void*, kiln_transcribe_stats&) override { return not_supported(); }
     kiln_status speak(const char*, const kiln_speak_options&, kiln_audio_cb, void*, kiln_speak_stats&) override { return not_supported(); }

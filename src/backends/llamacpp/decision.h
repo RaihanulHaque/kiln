@@ -4,6 +4,7 @@
 // mask token, and the score of an option is read from the embeddings output at that token.
 #pragma once
 #include "../../core/internal.h"
+#include "decision_answer.h"
 
 #include "chat.h"
 #include "common.h"
@@ -216,35 +217,10 @@ public:
         if (!ok) return kiln::set_error(KILN_ERR_BACKEND, "decision pass failed, rc=" + std::to_string(rc));
 
         // ---- calibrated softmax over the options
-        const float temperature = temperature_for(type_name, n);
-        const float smax = *std::max_element(scores.begin(), scores.end());
-        std::vector<double> p(n);
-        double sum = 0.0;
-        for (size_t i = 0; i < n; ++i) { p[i] = std::exp((double)(scores[i] - smax) / temperature); sum += p[i]; }
-        for (size_t i = 0; i < n; ++i) { p[i] /= sum; probs[i] = (float)p[i]; }
-
-        const size_t best = std::max_element(p.begin(), p.end()) - p.begin();
-        out.n_probs = (int32_t)n;
-        out.best = (int32_t)best;
+        std::vector<double> p;
+        decision_softmax(scores, temperature_for(type_name, n), p, probs);
+        fill_decision_answer(q.type, p, out);
         out.prompt_tokens = (int32_t)tokens.size();
-        if (q.type == KILN_QUESTION_NOUL) {
-            out.value = (float)p[1];
-            out.confidence = (float)std::fabs(2.0 * p[1] - 1.0);
-        } else if (q.type == KILN_QUESTION_CHOICE) {
-            out.value = (float)p[best];
-            const double uniform = 1.0 / n;
-            out.confidence = n < 2 ? 1.0f : (float)std::max(0.0, (p[best] - uniform) / (1.0 - uniform));
-        } else {
-            // expected level, and how tightly the distribution sits around its mode
-            double expected = 0.0, dist = 0.0, dist_uniform = 0.0;
-            for (size_t i = 0; i < n; ++i) {
-                expected     += i * p[i];
-                dist         += p[i] * std::fabs((double)i - (double)best);
-                dist_uniform += std::fabs((double)i - (n - 1) / 2.0) / n;
-            }
-            out.value = (float)expected;
-            out.confidence = (float)std::max(0.0, 1.0 - dist / dist_uniform);
-        }
         out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return KILN_OK;
     }

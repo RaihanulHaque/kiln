@@ -480,6 +480,8 @@ static void test_decision(const std::string& path) {
     kiln_decision_question one_level = {"q", KILN_QUESTION_SCORE, "How urgent?", levels, 1};
     CHECK(kiln_decide(c, state, &one_level, p, 8, &a) == KILN_ERR_INVALID_ARG, "1-level score accepted");
     CHECK(kiln_decide(c, nullptr, &refund, p, 8, &a) == KILN_OK, "null state: %s", kiln_last_error());
+    kiln_media pic = {"/nonexistent.png", nullptr, 0};
+    CHECK(kiln_decide_media(c, nullptr, &pic, 1, &refund, p, 8, &a) == KILN_ERR_NOT_SUPPORTED, "media accepted by d1-omni");
     kiln_chat_message msg[] = { {"user", "hi"} }; kiln_gen_stats st;
     CHECK(kiln_chat(c, msg, 1, nullptr, nullptr, nullptr, nullptr, &st) == KILN_ERR_NOT_SUPPORTED, "chat on a decision model");
     CHECK(kiln_model_load_projector(m, "/nonexistent/mmproj.gguf", nullptr, nullptr) == KILN_ERR_NOT_SUPPORTED, "projector on a decision model");
@@ -590,9 +592,16 @@ static void test_embedding(const std::string& path, const char* label, bool expe
     kiln_chat_message msg[] = { {"user", "hi"} }; kiln_gen_stats gst;
     CHECK(kiln_chat(c, msg, 1, nullptr, nullptr, nullptr, nullptr, &gst) == KILN_ERR_NOT_SUPPORTED, "chat on an embedding model");
     CHECK(kiln_generate(c, "hi", nullptr, nullptr, nullptr, &gst) == KILN_ERR_NOT_SUPPORTED, "generate on an embedding model");
-    float p[2]; kiln_decision_answer da;
+    float p[3]; kiln_decision_answer da;
     kiln_decision_question dq = {"q", KILN_QUESTION_NOUL, "Is this a question?", nullptr, 0};
-    CHECK(kiln_decide(c, "state", &dq, p, 2, &da) == KILN_ERR_NOT_SUPPORTED, "decide on an embedding model");
+    CHECK(kiln_decide(c, "state", &dq, p, 2, &da) == KILN_ERR_INVALID_ARG, "noul without descriptions on an embedding model");
+    // every embedding model answers a plain choice; EmbeddingGemma gets a full test below
+    const kiln_decision_option topics[] = {{"sport", "A football match, players and the final score."},
+                                           {"cooking", "A recipe: ingredients, baking and the oven."},
+                                           {"computers", "Software, programming and computer hardware."}};
+    kiln_decision_question tq = {"topic", KILN_QUESTION_CHOICE, "What is the text about?", topics, 3};
+    CHECK(kiln_decide(c, "Preheat the oven, then mix the flour, butter and sugar for the cake.", &tq, p, 3, &da) == KILN_OK && da.best == 1,
+          "choice on an embedding model: best=%d %s", da.best, kiln_last_error());
 
     kiln_media clip = {"/nonexistent.wav", nullptr, 0};
     CHECK(kiln_transcribe(c, &clip, nullptr, nullptr, nullptr, nullptr) == KILN_ERR_NOT_SUPPORTED, "transcribe on an embedding model");
@@ -602,6 +611,126 @@ static void test_embedding(const std::string& path, const char* label, bool expe
     CHECK(kiln_embed_media(c, nullptr, &none, 1, nullptr, v2.data(), D, nullptr) == KILN_ERR_NOT_SUPPORTED, "media without a projector");
     CHECK(kiln_embed_media(c, "The cat sat on the mat.", nullptr, 0, nullptr, v2.data(), D, nullptr) == KILN_OK && fabsf(v2[0] - ref[0]) < 5e-3f, "embed_media with text only");
     CHECK(kiln_embed_media(c, nullptr, nullptr, 0, nullptr, v2.data(), D, nullptr) == KILN_ERR_INVALID_ARG, "no text and no media accepted");
+
+    kiln_context_free(c);
+    kiln_model_free(m);
+}
+
+// kiln_decide and kiln_decide_media on an embedding model (embedding_decision.h). The states are
+// plain enough that any working setup gets them right; the accuracy on real data sets is in
+// docs/DECISIONS.md.
+static void test_embedding_decision(const std::string& path, const std::string& mmproj, const std::string& media) {
+    SECTION("EmbeddingGemma 2 as a decision model");
+    if (!exists(path)) { fprintf(stderr, "  SKIP (missing %s)\n", path.c_str()); return; }
+    kiln_model* m = nullptr;
+    kiln_model_params mp = kiln_model_params_default();
+    CHECK(kiln_model_load(path.c_str(), &mp, &m) == KILN_OK, "%s", kiln_last_error());
+    if (!m) return;
+    kiln_context_params cp = kiln_context_params_default(); cp.n_ctx = 1024;
+    kiln_context* c = nullptr;
+    CHECK(kiln_context_create(m, &cp, &c) == KILN_OK, "%s", kiln_last_error());
+    if (!c) { kiln_model_free(m); return; }
+
+    float p[8]; kiln_decision_answer a;
+    auto sums_to_one = [&](int n) { float s = 0; for (int i = 0; i < n; ++i) s += p[i]; return fabsf(s - 1.0f) < 1e-3f; };
+
+    // choice: the intent of a bank customer
+    const kiln_decision_option intents[] = {
+        {"billing", "Refunds, invoices, or charges on the card."},
+        {"technical", "The app crashes, login errors, or broken features."},
+        {"lost_card", "A lost or stolen card that must be blocked."}};
+    kiln_decision_question intent = {"intent", KILN_QUESTION_CHOICE, "What does the customer want?", intents, 3};
+    const char* states[] = {"I was charged twice for the same order, please give me my money back.",
+                            "Every time I open the app it closes straight away.",
+                            "Someone took my wallet on the train and my card was in it."};
+    for (int i = 0; i < 3; ++i) {
+        kiln_status s = kiln_decide(c, states[i], &intent, p, 8, &a);
+        CHECK(s == KILN_OK && a.n_probs == 3 && a.best == i && sums_to_one(3), "intent %d: best=%d %s", i, a.best, kiln_last_error());
+        CHECK(fabsf(a.value - p[a.best]) < 1e-6f && a.confidence > 0 && a.confidence <= 1 && a.prompt_tokens > 5, "choice answer fields");
+        fprintf(stderr, "  intent %d: %.2f %.2f %.2f in %.1f ms\n", i, p[0], p[1], p[2], a.ms);
+    }
+
+    // the options are embedded once: the same question gives the same numbers, and a changed
+    // option is not answered from the old vectors
+    float again[8];
+    kiln_decide(c, states[0], &intent, p, 8, &a);
+    CHECK(kiln_decide(c, states[0], &intent, again, 8, &a) == KILN_OK && memcmp(p, again, 3 * sizeof(float)) == 0, "same question, other numbers");
+    kiln_decision_option changed[3] = {intents[0], intents[1], {"lost_card", "Opening a savings account."}};
+    kiln_decision_question intent2 = {"intent", KILN_QUESTION_CHOICE, "What does the customer want?", changed, 3};
+    CHECK(kiln_decide(c, states[0], &intent2, again, 8, &a) == KILN_OK && memcmp(p, again, 3 * sizeof(float)) != 0, "changed option answered from the cache");
+    // more questions than the cache holds, then the first one again
+    for (int k = 0; k < 10; ++k) {
+        std::string d = "Topic number " + std::to_string(k);
+        kiln_decision_option o[2] = {{"a", d.c_str()}, {"b", "Something else entirely."}};
+        kiln_decision_question qk = {"k", KILN_QUESTION_CHOICE, "Which?", o, 2};
+        CHECK(kiln_decide(c, "text", &qk, again, 8, &a) == KILN_OK, "%s", kiln_last_error());
+    }
+    CHECK(kiln_decide(c, states[0], &intent, again, 8, &a) == KILN_OK && memcmp(p, again, 3 * sizeof(float)) == 0, "numbers changed after the cache was full");
+
+    // yes / no: both meanings are needed
+    const kiln_decision_option yes_no[] = {{"yes", "A positive review: the writer liked the movie."},
+                                           {"no", "A negative review: the writer disliked the movie."}};
+    kiln_decision_question positive = {"positive", KILN_QUESTION_NOUL, "Is this review positive?", yes_no, 2};
+    CHECK(kiln_decide(c, "A wonderful film, I loved every minute of it.", &positive, p, 8, &a) == KILN_OK && a.n_probs == 2 && a.value > 0.5f && a.best == 1,
+          "positive review: P(yes)=%.2f %s", a.value, kiln_last_error());
+    CHECK(fabsf(a.value - p[1]) < 1e-6f && fabsf(a.confidence - fabsf(2 * p[1] - 1)) < 1e-5f, "noul answer fields");
+    CHECK(kiln_decide(c, "Boring and far too long, a waste of an evening.", &positive, p, 8, &a) == KILN_OK && a.value < 0.5f,
+          "negative review: P(yes)=%.2f", a.value);
+    kiln_decision_question half = {"positive", KILN_QUESTION_NOUL, "Is this review positive?", yes_no, 1};
+    CHECK(kiln_decide(c, "Great.", &half, p, 8, &a) == KILN_ERR_INVALID_ARG, "noul with only yes described accepted");
+
+    // score: the levels lowest first
+    const kiln_decision_option stars[] = {{"1", "1 star: a terrible experience, the customer is angry."},
+                                          {"2", "2 stars: a poor experience."},
+                                          {"3", "3 stars: an average experience."},
+                                          {"4", "4 stars: a good experience."},
+                                          {"5", "5 stars: an excellent experience, the customer loved it."}};
+    kiln_decision_question rating = {"stars", KILN_QUESTION_SCORE, "How satisfied is the customer?", stars, 5};
+    float low = 0, high = 0;
+    CHECK(kiln_decide(c, "Rude staff, cold food, and we waited an hour. Never again.", &rating, p, 8, &a) == KILN_OK && sums_to_one(5), "%s", kiln_last_error());
+    low = a.value;
+    CHECK(kiln_decide(c, "Amazing food and lovely staff, the best dinner we have had in years!", &rating, p, 8, &a) == KILN_OK, "%s", kiln_last_error());
+    high = a.value;
+    CHECK(high > low + 1.0f && low < 2.0f && high > 2.0f, "expected levels: angry %.2f, happy %.2f", low, high);
+    fprintf(stderr, "  stars: angry %.2f, happy %.2f (0 = 1 star)\n", low, high);
+
+    // bad calls
+    CHECK(kiln_decide(c, nullptr, &intent, p, 8, &a) == KILN_ERR_INVALID_ARG, "null state accepted");
+    CHECK(kiln_decide(c, "", &intent, p, 8, &a) == KILN_ERR_INVALID_ARG, "empty state accepted");
+    CHECK(kiln_decide(c, states[0], &intent, p, 2, &a) == KILN_ERR_INVALID_ARG, "probs too small accepted");
+    kiln_decision_question one_level = {"s", KILN_QUESTION_SCORE, "How?", stars, 1};
+    CHECK(kiln_decide(c, states[0], &one_level, p, 8, &a) == KILN_ERR_INVALID_ARG, "1-level score accepted");
+    kiln_media img = {"/nonexistent.png", nullptr, 0};
+    CHECK(kiln_decide_media(c, nullptr, &img, 1, &intent, p, 8, &a) == KILN_ERR_NOT_SUPPORTED, "media without a projector");
+    CHECK(kiln_decide_media(c, "text", nullptr, 0, &intent, p, 8, &a) == KILN_ERR_INVALID_ARG, "decide_media without media accepted");
+    CHECK(kiln_decide(c, states[0], &intent, p, 8, &a) == KILN_OK && a.best == 0, "decide after errors");
+
+    // images: needs the projector and the test pictures
+    if (!exists(mmproj) || !exists(media + "/invoice.png")) {
+        fprintf(stderr, "  SKIP images (missing %s)\n", exists(mmproj) ? (media + "/invoice.png").c_str() : mmproj.c_str());
+    } else {
+        CHECK(kiln_model_load_projector(m, mmproj.c_str(), nullptr, nullptr) == KILN_OK, "%s", kiln_last_error());
+        const kiln_decision_option kinds[] = {{"document", "A scanned invoice or receipt with text and prices."},
+                                              {"animal", "A photo of a cat or a dog."},
+                                              {"landscape", "A photo of mountains, a beach or a forest."}};
+        kiln_decision_question kind = {"kind", KILN_QUESTION_CHOICE, "What is in the picture?", kinds, 3};
+        const std::string inv = media + "/invoice.png";
+        kiln_media item = {inv.c_str(), nullptr, 0};
+        CHECK(kiln_decide_media(c, nullptr, &item, 1, &kind, p, 8, &a) == KILN_OK && a.best == 0 && sums_to_one(3) && a.prompt_tokens > 50,
+              "invoice: best=%d tokens=%d %s", a.best, a.prompt_tokens, kiln_last_error());
+        fprintf(stderr, "  invoice: %.2f %.2f %.2f in %.0f ms\n", p[0], p[1], p[2], a.ms);
+
+        const kiln_decision_option shapes[] = {{"circle", "A red circle."}, {"square", "A blue square."}};
+        kiln_decision_question shape = {"shape", KILN_QUESTION_CHOICE, "Which shape is it?", shapes, 2};
+        const std::string rc = media + "/red_circle.png", bs = media + "/blue_square.png";
+        kiln_media red = {rc.c_str(), nullptr, 0}, blue = {bs.c_str(), nullptr, 0};
+        CHECK(kiln_decide_media(c, nullptr, &red, 1, &shape, p, 8, &a) == KILN_OK && a.best == 0, "red circle: best=%d %s", a.best, kiln_last_error());
+        CHECK(kiln_decide_media(c, nullptr, &blue, 1, &shape, p, 8, &a) == KILN_OK && a.best == 1, "blue square: best=%d %s", a.best, kiln_last_error());
+        // the same question as text is a different set of vectors (another prompt), kept apart in the cache
+        CHECK(kiln_decide(c, "A red circle.", &shape, p, 8, &a) == KILN_OK && a.best == 0, "text after media: %s", kiln_last_error());
+        kiln_media missing = {"/nonexistent/picture.png", nullptr, 0};
+        CHECK(kiln_decide_media(c, nullptr, &missing, 1, &shape, p, 8, &a) == KILN_ERR_INVALID_ARG, "missing file accepted");
+    }
 
     kiln_context_free(c);
     kiln_model_free(m);
@@ -1253,6 +1382,7 @@ int main(int argc, char** argv) {
                                          {-0.031794f, -0.024362f, 0.002251f}, {-0.033693f, -0.033323f, -0.007274f}};
     test_embedding_media(dir + "/embeddinggemma-2-UD-Q4_K_XL.gguf", dir + "/mmproj-embeddinggemma-2-Q8_0.gguf", media,
                          "EmbeddingGemma 2 (text, images and audio)", true, gemma_media_ref);
+    test_embedding_decision(dir + "/embeddinggemma-2-UD-Q4_K_XL.gguf", dir + "/mmproj-embeddinggemma-2-Q8_0.gguf", media);
     const float jina_media_ref[4][3] = {{0.040660f, -0.008720f, 0.047007f}, {0.042589f, -0.011429f, 0.048737f}, {0, 0, 0}, {0, 0, 0}};
     test_embedding_media(dir + "/jina-embeddings-v5-omni-nano-retrieval-Q4_K_M.gguf", dir + "/jina-embeddings-v5-omni-nano-retrieval-vision-mmproj-F16.gguf", media,
                          "jina-embeddings-v5-omni-nano (text and images)", false, jina_media_ref);

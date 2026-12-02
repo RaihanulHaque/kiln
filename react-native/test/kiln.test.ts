@@ -61,6 +61,7 @@ function fake() {
     },
     generate: async () => stats,
     decide: async (ctx, state, q) => { calls.push({ name: 'decide', args: [ctx, state, q] }); return { probs: [0.2, 0.8], best: 1, value: 0.8, confidence: 0.6, promptTokens: 5, ms: 1 }; },
+    decideMedia: async (ctx, text, media, q) => { calls.push({ name: 'decideMedia', args: [ctx, text, media, q] }); return { probs: [0.9, 0.1], best: 0, value: 0.9, confidence: 0.8, promptTokens: 80, ms: 500 }; },
     embed: async (ctx, text, o) => { calls.push({ name: 'embed', args: [ctx, text, o] }); return { vector: [1, 0], tokens: 2, mediaTokens: 0, dimensions: 2, prefixed: true, mediaMs: 0, ms: 1 }; },
     embedMedia: async (ctx, text, media, o) => { calls.push({ name: 'embedMedia', args: [ctx, text, media, o] }); return { vector: [1], tokens: 1, mediaTokens: 1, dimensions: 1, prefixed: false, mediaMs: 1, ms: 1 }; },
     transcribe: async (ctx, id, audio, o) => {
@@ -149,6 +150,19 @@ test('decide, embed, media, transcribe and speak send what native expects', asyn
     { key: 'billing', description: null },
     { key: 'shipping', description: 'Delivery' },
   ]);
+
+  const dm = await ctx.decideMedia([{ path: '/photo.jpg' }], {
+    id: 'kind', type: 'choice', instructions: 'What is it?', options: [{ key: 'receipt', description: 'A receipt' }, { key: 'other' }],
+  });
+  assert.equal(dm.best, 0);
+  const dmCall = f.calls.find((c) => c.name === 'decideMedia')!;
+  assert.equal(dmCall.args[1], null);
+  assert.deepEqual(dmCall.args[2], [{ path: '/photo.jpg', base64: null }]);
+  assert.deepEqual((dmCall.args[3] as { options: unknown }).options, [
+    { key: 'receipt', description: 'A receipt' },
+    { key: 'other', description: null },
+  ]);
+  assert.throws(() => ctx.decideMedia([], { id: 'q', type: 'choice', instructions: 'What?', options: [] }), /at least one media item/);
 
   await ctx.embed('query text', { kind: 'query' });
   assert.deepEqual(f.calls.find((c) => c.name === 'embed')!.args[2], { kind: 'query', title: null, dimensions: 0, normalize: true });
