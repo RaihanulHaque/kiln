@@ -67,11 +67,15 @@ Scored on the same 300 photos as above; encoder times on the Ryzen, one run afte
 | teacher, 16 layers, Q8_0 | 280 | 49.8 | 67.6% | 77.0% | 35.4% | 0.3% | 2.48 s | 2.70 s | 217 MB |
 | **8 layers, Q8_0** | 280 | **46.8** | 62.3% | 75.4% | 33.7% | 1.3% | **1.16 s** | 1.36 s | 140 MB |
 | 8 layers, Q4_0 | 280 | 46.1 | 62.6% | 74.5% | 33.0% | 1.3% | 1.24 s | 1.45 s | 104 MB |
+| **8 layers, 10000 steps, Q8_0** | 280 | **47.3** | 63.9% | 75.7% | 34.3% | 1.3% | 1.18 s | 1.40 s | 140 MB |
+| 8 layers, 10000 steps, Q4_0 | 280 | 47.0 | 64.1% | 75.9% | 34.0% | 1.7% | 1.27 s | 1.48 s | 104 MB |
 | teacher, Q8_0 | 140 | 41.4 | 57.8% | 70.8% | 28.1% | 0.7% | 0.87 s | 1.00 s | 217 MB |
 | **6 layers, Q8_0** | 280 | **41.8** | 59.1% | 72.5% | 30.5% | 0.7% | **0.88 s** | 1.08 s | 121 MB |
 | 6 layers, Q4_0 | 280 | 39.9 | 58.1% | 72.4% | 30.7% | 0.7% | 0.93 s | 1.14 s | 94 MB |
 | **8 layers, Q8_0** | 140 | **38.3** | 53.2% | 66.9% | 26.5% | 1.0% | **0.43 s** | 0.56 s | 140 MB |
 | 8 layers, Q4_0 | 140 | 38.4 | 55.6% | 70.0% | 27.0% | 1.3% | 0.48 s | 0.60 s | 104 MB |
+| **8 layers, 10000 steps, Q8_0** | 140 | **38.8** | 55.0% | 69.5% | 27.3% | 0.7% | 0.45 s | 0.58 s | 140 MB |
+| 8 layers, 10000 steps, Q4_0 | 140 | 38.6 | 54.6% | 68.5% | 27.3% | 1.3% | 0.50 s | 0.64 s | 104 MB |
 | 6 layers, Q8_0 | 140 | 33.2 | 48.1% | 66.4% | 23.7% | 1.0% | 0.33 s | 0.45 s | 121 MB |
 | 6 layers, Q4_0 | 140 | 33.8 | 49.2% | 67.7% | 24.1% | 0.3% | 0.36 s | 0.49 s | 94 MB |
 | teacher, Q8_0 | 70 | 29.1 | 43.0% | 63.2% | 18.8% | 0.3% | 0.36 s | 0.44 s | 217 MB |
@@ -87,8 +91,11 @@ What it says, by time budget for the encoder:
 - Q4_0 students lose 0 to 2 points and are not faster on this CPU, as for the teacher.
 - False alarms rise a little (0.3% to 1.3%), still rare.
 
-The students were still improving when training stopped (the 8-layer one's held-out cosine rose from
-0.712 at step 3500 to 0.722 at 5000), so longer training would likely close more of the gap. A
+The "10000 steps" rows are the 8-layer student trained 5000 steps more from where it stopped, at half
+the learning rate (`--resume s8 --out-name s8b --lr 5e-5`; 43 minutes, about $1.50). Its held-out
+cosine rose from 0.722 to 0.743 and was still rising slowly. On the photos: AP50 +0.5 at both token
+counts, the top box right 1.6 to 1.8 points more often, its IoU 0.547 to 0.565. A small gain,
+the same direction everywhere; another 5000 steps would likely give less again. A
 10-layer student ran out of GPU memory at batch 16; the script now uses 12 for 10 layers or more.
 Not measured: phones, and box accuracy with the head retrained for a student.
 

@@ -414,7 +414,7 @@ COCO photos, AP50 (the usual detection score, 0 to 100) was 49.8 at 280 tokens, 
 29.1 at 70 (`experiments/locate/RESULTS.md`). A 4-bit vision encoder (144 MB) scored the same
 as 8-bit at each count, but was not faster on the desktop CPU. A smaller encoder trained to copy the full one
 (distillation: 8 or 6 of its 16 layers) does better than cutting tokens: 8 layers at 280 tokens
-scored 46.8 in 1.16 s, and at about 0.4 s an 8-layer encoder at 140 tokens scored 38.3 where the
+scored 47.3 in 1.18 s, and at about 0.45 s an 8-layer encoder at 140 tokens scored 38.8 where the
 full one at 70 tokens scored 29.1.
 
 The projector file holds an audio encoder as well (312 of its 555 MB), which `kiln_locate`
