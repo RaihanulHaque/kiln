@@ -61,29 +61,6 @@ void LocatorHead::free() {
     info_ = {};
 }
 
-void LocatorHead::factor_grid(int32_t n_tok, int32_t img_w, int32_t img_h, int32_t& nx, int32_t& ny) {
-    if (n_tok <= 0) { nx = 1; ny = 1; return; }
-    const double ar = (img_h > 0) ? (double)img_w / (double)img_h : 1.0;
-    double best_err = 1e30;
-    int32_t best_x = n_tok, best_y = 1;
-    const int32_t lim = (int32_t)std::sqrt((double)n_tok);
-    for (int32_t d = 1; d <= lim; ++d) {
-        if (n_tok % d != 0) continue;
-        const int32_t q = n_tok / d;
-        const int32_t pairs[2][2] = {{q, d}, {d, q}};
-        for (int p = 0; p < 2; ++p) {
-            const double err = std::abs(((double)pairs[p][0] / (double)pairs[p][1]) - ar);
-            if (err < best_err) {
-                best_err = err;
-                best_x = pairs[p][0];
-                best_y = pairs[p][1];
-            }
-        }
-    }
-    nx = best_x;
-    ny = best_y;
-}
-
 kiln_status LocatorHead::load(const char* path, int32_t expected_d_post, kiln_locator_info& out) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (weights_ctx_)

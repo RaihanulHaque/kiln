@@ -371,6 +371,35 @@ audio with one projector. Vectors from different models cannot be compared with 
 kiln stores nothing: it returns the vector and the app keeps it. This was run on Linux x86,
 on a Mac (Metal) and on a Pixel 8, and from Flutter on the Pixel 8.
 
+### Finding objects in a photo (`kiln_locate`)
+
+An embedding gives one vector for the whole photo: it says "there is a bottle somewhere", not
+where. `kiln_locate` answers "where": give it a photo and some words ("a bottle", "a person")
+and it returns boxes, each with a score from 0 to 1.
+
+It reuses what the embedding model already computes. The encoder cuts the photo into a grid of
+patches (for a phone photo at the default 280 tokens, 19 columns by 14 rows), and each patch
+gets a vector. kiln takes those vectors from two places, which is why the head is called
+"Dual-Tap":
+
+- **before** the language model (512 numbers per patch): what the patch *looks like*;
+- **after** it (768 numbers per patch): what the patch *means*, in the same space as text, so
+  a patch with a bottle in it lands close to the words "a bottle".
+
+A small extra network, the **box head** (a 2.7 MB file made by `scripts/convert_locator.py`,
+loaded with `kiln_model_load_locator`), reads both grids and each query's vector and draws
+boxes. When several boxes cover the same object, the weaker ones are dropped (**NMS**,
+non-maximum suppression: of two boxes that overlap by more than 45%, keep the higher score).
+
+The grid's shape is not reported by llama.cpp for this model; kiln works it out from the
+number of patches and the photo's shape (`locator_grid.h`). Example: 266 patches for a
+4032 x 3024 photo can only be 19 x 14, 14 x 19, 38 x 7, ...; 19 x 14 is the one shaped like
+the photo.
+
+The words are embedded once and kept on the context, so asking about the same objects in the
+next photo costs only the photo. Almost all the time is the photo's encoder pass, as for an
+image embedding; the box head itself is a few milliseconds. This was run on Linux x86 only.
+
 ## Speech models
 
 A speech model writes down what someone says. The usual name is ASR, automatic speech

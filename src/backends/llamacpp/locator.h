@@ -3,9 +3,10 @@
 //
 // Weights are loaded from a ~2.6 MB GGUF produced by scripts/convert_locator.py
 // (general.architecture = "kiln-locator", locator.version = 2).
-// Runs pure ggml on CPU (no PyTorch/ONNX dependency) in ~2-5 ms per image.
+// Runs pure ggml on CPU (no PyTorch/ONNX dependency).
 #pragma once
 #include "../../core/internal.h"
+#include "locator_grid.h"
 
 #include "ggml.h"
 #include "ggml-backend.h"
@@ -44,8 +45,6 @@ public:
                         kiln_box* out_boxes, int32_t out_cap,
                         int32_t& n_written, int32_t& total_found) const;
 
-    // Factors total image token count into (nx, ny) matching image aspect ratio w / h.
-    static void factor_grid(int32_t n_tok, int32_t img_w, int32_t img_h, int32_t& nx, int32_t& ny);
 
 private:
     struct ConvGN {

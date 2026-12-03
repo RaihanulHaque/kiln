@@ -351,7 +351,7 @@ public:
         l2_norm_rows(post_n.data(), nt_img, d_post);
 
         int32_t nx = 1, ny = 1;
-        kiln::LocatorHead::factor_grid(nt_img, img_w, img_h, nx, ny);
+        kiln::locator_grid(nt_img, img_w, img_h, nx, ny);
         st.image_width  = img_w;
         st.image_height = img_h;
         st.grid_w       = nx;

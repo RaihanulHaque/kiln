@@ -5,6 +5,7 @@
 #include "kiln/kiln.h"
 #include "../src/probe/fast_cores.h"      // header-only rules, tested with layouts of real chips
 #include "../src/backends/llamacpp/transcript_filter.h"   // header-only, tested with the pieces a speech model writes
+#include "../src/backends/llamacpp/locator_grid.h"        // header-only: the patch grid kiln_locate assumes
 #include "../src/core/internal.h"     // kiln::Model::prompt_tokens: the token ids a chat prompt becomes
 #include <array>
 #include <atomic>
@@ -50,6 +51,27 @@ static void test_probe() {
     CHECK(d.ram_total_bytes > 1000000000ull, "ram=%llu", (unsigned long long)d.ram_total_bytes);
     CHECK(d.cpu_big_cores > 0 && d.cpu_big_cores <= d.cpu_cores, "big=%d", d.cpu_big_cores);
     CHECK(strlen(d.abi) > 0, "");
+}
+
+// kiln_locate's patch grid, recovered from the token count. The expected grids are what
+// mtmd's dyn-size resize gives for gemma4v at 280 tokens (48 px cells). No model needed.
+static void test_locator_grid() {
+    SECTION("locator patch grid");
+    struct Case { int32_t w, h, nx, ny; };
+    const Case cases[] = {
+        {64, 64, 9, 9}, {1080, 1920, 12, 22}, {1920, 1080, 22, 12}, {4032, 3024, 19, 14},
+        {800, 200, 17, 5}, {300, 3000, 5, 52},
+        {40, 638, 3, 34},   // a plain difference of ratios picked 2 x 51 here
+    };
+    for (const Case& c : cases) {
+        int32_t nx = 0, ny = 0;
+        kiln::locator_grid(c.nx * c.ny, c.w, c.h, nx, ny);
+        CHECK(nx == c.nx && ny == c.ny, "%dx%d image, %d tokens: got %dx%d, want %dx%d",
+              c.w, c.h, c.nx * c.ny, nx, ny, c.nx, c.ny);
+    }
+    int32_t nx = 0, ny = 0;
+    kiln::locator_grid(0, 100, 100, nx, ny);
+    CHECK(nx == 1 && ny == 1, "no tokens: got %dx%d", nx, ny);
 }
 
 // The core-selection rules, fed the layouts real chips report. No device needed.
@@ -1486,6 +1508,7 @@ int main(int argc, char** argv) {
     kiln_set_log_level(KILN_LOG_ERROR);
     test_probe();
     test_core_selection();
+    test_locator_grid();
     test_transcript_filter();
     test_bad_loads(dir);
     //                                                       label           thinking
