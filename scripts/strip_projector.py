@@ -8,6 +8,9 @@ EmbeddingGemma 2's projector carries an image encoder (v.*, 215 MB in Q8_0) and 
 encoder (a.*, 312 MB). kiln_locate and image embeddings use only the first, so a phone
 need not map the second. Tensors are copied byte for byte (no requantizing), so the kept
 encoder gives the same numbers as before; the shared connector (mm.*) is kept.
+
+--type q4_0 / q5_0 also requantizes the kept encoder's Q8_0 weight matrices (norms, biases and
+F16/F32 tensors stay as they are). Starting from Q8_0 rather than F16 adds one more small rounding.
 """
 import argparse
 import os
@@ -15,6 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "third_party", "llama.cpp", "gguf-py"))
 import gguf  # noqa: E402
+from gguf import quants  # noqa: E402
 
 
 def main() -> None:
@@ -22,6 +26,8 @@ def main() -> None:
     ap.add_argument("input")
     ap.add_argument("output")
     ap.add_argument("--keep", choices=("vision", "audio"), default="vision")
+    ap.add_argument("--type", choices=("q8_0", "q5_0", "q4_0"), default="q8_0",
+                    help="requantize the kept encoder's Q8_0 matrices to this type (default: copy)")
     args = ap.parse_args()
 
     drop = "audio" if args.keep == "vision" else "vision"
@@ -50,8 +56,15 @@ def main() -> None:
         if t.name.startswith(drop_tensor):
             dropped += int(t.n_bytes)
             continue
-        writer.add_tensor(t.name, t.data, raw_dtype=t.tensor_type)
-        kept += int(t.n_bytes)
+        target = gguf.GGMLQuantizationType[args.type.upper()]
+        if t.tensor_type == gguf.GGMLQuantizationType.Q8_0 and target != t.tensor_type:
+            f32 = quants.dequantize(t.data, t.tensor_type)
+            data = quants.quantize(f32, target)
+            writer.add_tensor(t.name, data, raw_dtype=target)
+            kept += data.nbytes
+        else:
+            writer.add_tensor(t.name, t.data, raw_dtype=t.tensor_type)
+            kept += int(t.n_bytes)
 
     writer.write_header_to_file()
     writer.write_kv_data_to_file()

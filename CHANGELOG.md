@@ -24,6 +24,10 @@ macOS or iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Nat
 - `scripts/strip_projector.py` keeps one encoder of a projector that has two. EmbeddingGemma 2's
   becomes 217 MB instead of 555 MB with the vision encoder only (tensors copied, same boxes);
   `kiln-cli --locate` peaks at 774 MB instead of 1094 MB.
+  `--type q4_0` / `q5_0` requantizes the kept encoder: 144 / 162 MB.
+- `experiments/locate/`: box quality on 300 COCO val2017 photos (`RESULTS.md`). AP50 49.8 at 280
+  image tokens, 41.4 at 140, 29.1 at 70; the Q4_0 and Q5_0 vision encoders within 0.8 of Q8_0 at
+  each count. Ryzen only; whether the box head saw COCO in training is not recorded.
 
 ## 0.7.0 (unreleased)
 

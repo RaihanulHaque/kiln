@@ -409,8 +409,10 @@ itself is a few milliseconds. On the Ryzen, for a 4032 x 3024 photo
 
 Half the tokens cost a third of the encoder time, not half: the encoder works on patches
 before it merges each 3 x 3 block into one token, so 266 tokens are 2394 patches, and its
-attention compares every patch with every other one. How much a coarser grid costs in box
-quality is not measured yet.
+attention compares every patch with every other one. A coarser grid costs box quality: on 300
+COCO photos, AP50 (the usual detection score, 0 to 100) was 49.8 at 280 tokens, 41.4 at 140 and
+29.1 at 70 (`experiments/locate/RESULTS.md`). A 4-bit vision encoder (144 MB) scored the same
+as 8-bit at each count, but was not faster on the desktop CPU.
 
 The projector file holds an audio encoder as well (312 of its 555 MB), which `kiln_locate`
 never uses. `scripts/strip_projector.py --keep vision` writes a 217 MB file that gives the
