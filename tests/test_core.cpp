@@ -1457,6 +1457,8 @@ static void test_locate(const std::string& path, const std::string& mmproj, cons
           "stats: %dx%d grid %dx%d tok=%d", st.image_width, st.image_height, st.grid_w, st.grid_h, st.media_tokens);
     CHECK(st.encode_ms > 0 && st.head_ms > 0 && st.ms >= st.encode_ms,
           "ms: enc=%.0f head=%.1f all=%.0f", st.encode_ms, st.head_ms, st.ms);
+    CHECK(st.vision_ms > 0 && st.vision_ms < st.encode_ms,
+          "vision part of encode: vision=%.0f enc=%.0f", st.vision_ms, st.encode_ms);
     fprintf(stderr, "  red_circle: q=%d score=%.3f [%.2f,%.2f,%.2f,%.2f] in %.0f ms (head %.1f ms)\n",
             boxes[0].query_index, boxes[0].score, boxes[0].x0, boxes[0].y0, boxes[0].x1, boxes[0].y1, st.ms, st.head_ms);
 

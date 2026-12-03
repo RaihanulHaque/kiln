@@ -397,8 +397,25 @@ number of patches and the photo's shape (`locator_grid.h`). Example: 266 patches
 the photo.
 
 The words are embedded once and kept on the context, so asking about the same objects in the
-next photo costs only the photo. Almost all the time is the photo's encoder pass, as for an
-image embedding; the box head itself is a few milliseconds. This was run on Linux x86 only.
+next photo costs only the photo. Almost all the time is the photo's encoder pass; the box head
+itself is a few milliseconds. On the Ryzen, for a 4032 x 3024 photo
+(`kiln_locate_stats.vision_ms` is the encoder's part):
+
+| image tokens | grid | image encoder | language model | box head |
+|---:|---|---:|---:|---:|
+| 280 (default) | 19 x 14 | 2.35 s | 0.30 s | 9 ms |
+| 140 | 13 x 10 | 0.87 s | 0.22 s | 4 ms |
+| 70 | 9 x 7 | 0.36 s | 0.18 s | 3 ms |
+
+Half the tokens cost a third of the encoder time, not half: the encoder works on patches
+before it merges each 3 x 3 block into one token, so 266 tokens are 2394 patches, and its
+attention compares every patch with every other one. How much a coarser grid costs in box
+quality is not measured yet.
+
+The projector file holds an audio encoder as well (312 of its 555 MB), which `kiln_locate`
+never uses. `scripts/strip_projector.py --keep vision` writes a 217 MB file that gives the
+same boxes; on the desktop the whole run then peaks at 774 MB instead of 1094 MB. This was
+run on Linux x86 only.
 
 ## Speech models
 

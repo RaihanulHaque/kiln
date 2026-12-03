@@ -19,6 +19,11 @@ macOS or iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Nat
   - The patch grid is recovered from the token count (`locator_grid.h`, unit-tested): mtmd
     reports it only for M-RoPE projectors.
   - CLI support via `kiln-cli --locator <head.gguf> --locate <image> --query "a bottle,a person"`.
+  - `kiln_locate_stats.vision_ms`: the image encoder's share of `encode_ms`. On the Ryzen, a
+    4032 x 3024 photo: 2.35 s of 2.65 s at 280 tokens, 0.87 of 1.09 s at 140, 0.36 of 0.54 s at 70.
+- `scripts/strip_projector.py` keeps one encoder of a projector that has two. EmbeddingGemma 2's
+  becomes 217 MB instead of 555 MB with the vision encoder only (tensors copied, same boxes);
+  `kiln-cli --locate` peaks at 774 MB instead of 1094 MB.
 
 ## 0.7.0 (unreleased)
 
