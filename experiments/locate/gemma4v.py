@@ -147,3 +147,11 @@ class Gemma4V(nn.Module):
                 p = getattr(layer, attr)
                 out[f"v.blk.{i}.{gname}"] = (p.weight if isinstance(p, nn.Linear) else p).detach().cpu().float()
         return out
+
+    def load_gguf_state(self, state):
+        """The inverse of gguf_state: layer weights by gguf name, as distill.py saves them."""
+        with torch.no_grad():
+            for i, layer in enumerate(self.layers):
+                for attr, gname in Layer.NAMES.items():
+                    p = getattr(layer, attr)
+                    (p.weight if isinstance(p, nn.Linear) else p).copy_(state[f"v.blk.{i}.{gname}"])

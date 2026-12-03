@@ -3,6 +3,8 @@
     conda run -n ML modal run experiments/locate/modal_distill_vision.py            # all three, in parallel
     conda run -n ML modal run experiments/locate/modal_distill_vision.py --layers 8  # one
     conda run -n ML modal volume get kiln-locate-distill students/ experiments/locate/students/
+    # train a saved student further (here s8 -> s8b, 5000 more steps at a lower rate)
+    conda run -n ML modal run experiments/locate/modal_distill_vision.py --layers 8 --resume s8 --out-name s8b --lr 5e-5
 
 Then, locally, write each student back into a projector kiln can run and score it:
 
@@ -73,7 +75,8 @@ def spaced(n_teacher, n_student):
 
 
 @app.function(gpu="A100", volumes={"/vol": vol}, timeout=4 * 3600, cpu=8)
-def distill(n_layers: int, steps: int = 5000, batch: int = 0, lr: float = 1e-4, w_hidden: float = 0.25) -> dict:
+def distill(n_layers: int, steps: int = 5000, batch: int = 0, lr: float = 1e-4, w_hidden: float = 0.25,
+            resume: str = "", out_name: str = "") -> dict:
     # 16 photos at 280 tokens fit a 40 GB A100 for 6 and 8 layers; 10 layers ran out of memory
     batch = batch or (16 if n_layers <= 8 else 12)
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
@@ -92,6 +95,12 @@ def distill(n_layers: int, steps: int = 5000, batch: int = 0, lr: float = 1e-4, 
     keep = spaced(16, n_layers)
     teacher = Gemma4V.from_gguf("/root/teacher.gguf").to(dev).eval().requires_grad_(False)
     student = Gemma4V.from_gguf("/root/teacher.gguf", keep=keep).to(dev)
+    prev_log = []
+    if resume:  # continue a saved student (its layer layout must match n_layers)
+        ck = torch.load(f"/vol/students/{resume}.pt", map_location="cpu")
+        assert list(ck["keep"]) == keep, (ck["keep"], keep)
+        student.load_gguf_state({k: v.to(dev) for k, v in ck["state"].items()})
+        prev_log = ck.get("log", [])
     for p in (student.patch_embd, student.pos, student.proj.weight):
         p.requires_grad_(False)
     params = [p for p in student.parameters() if p.requires_grad]
@@ -157,7 +166,7 @@ def distill(n_layers: int, steps: int = 5000, batch: int = 0, lr: float = 1e-4, 
     print(f"[{n_layers}L keep={keep}] start: val token cosine {base:.4f}", flush=True)
     def batch_at(k):  # the k-th training batch, loaded on the thread pool
         gw, gh = GRIDS[hash((n_layers, k)) % len(GRIDS)]
-        files = [train[(k * batch + i) % len(train)] for i in range(batch)]
+        files = [train[(k * batch + i + (N_TRAIN // 2 if resume else 0)) % len(train)] for i in range(batch)]
         return [pool.submit(load, f"/vol/coco/train2017/{f}", gw, gh, True) for f in files]
 
     nxt = batch_at(0)
@@ -185,8 +194,9 @@ def distill(n_layers: int, steps: int = 5000, batch: int = 0, lr: float = 1e-4, 
                 best, best_state = v, student.gguf_state()
     os.makedirs("/vol/students", exist_ok=True)
     out = {"keep": keep, "state": best_state or student.gguf_state(), "val_cos": best, "log": log,
-           "steps": steps, "batch": batch, "lr": lr, "w_hidden": w_hidden, "n_train": len(train)}
-    torch.save(out, f"/vol/students/s{n_layers}.pt")
+           "steps": steps, "batch": batch, "lr": lr, "w_hidden": w_hidden, "n_train": len(train),
+           "resumed_from": resume, "prev_log": prev_log}
+    torch.save(out, f"/vol/students/{out_name or f's{n_layers}'}.pt")
     vol.commit()
     return {"layers": n_layers, "keep": keep, "val_cos_start": round(base, 4), "val_cos_best": round(best, 4),
             "minutes": round((time.time() - t0) / 60, 1),
@@ -194,10 +204,11 @@ def distill(n_layers: int, steps: int = 5000, batch: int = 0, lr: float = 1e-4, 
 
 
 @app.local_entrypoint()
-def main(layers: str = "6,8,10", steps: int = 5000, fetch_only: bool = False):
+def main(layers: str = "6,8,10", steps: int = 5000, fetch_only: bool = False,
+         resume: str = "", out_name: str = "", lr: float = 1e-4):
     print("data:", fetch_data.remote())
     if fetch_only:
         return
-    runs = [distill.spawn(int(n), steps) for n in layers.split(",")]
+    runs = [distill.spawn(int(n), steps, lr=lr, resume=resume, out_name=out_name) for n in layers.split(",")]
     for r in runs:
         print(r.get())
