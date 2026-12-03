@@ -73,7 +73,10 @@ def spaced(n_teacher, n_student):
 
 
 @app.function(gpu="A100", volumes={"/vol": vol}, timeout=4 * 3600, cpu=8)
-def distill(n_layers: int, steps: int = 5000, batch: int = 16, lr: float = 1e-4, w_hidden: float = 0.25) -> dict:
+def distill(n_layers: int, steps: int = 5000, batch: int = 0, lr: float = 1e-4, w_hidden: float = 0.25) -> dict:
+    # 16 photos at 280 tokens fit a 40 GB A100 for 6 and 8 layers; 10 layers ran out of memory
+    batch = batch or (16 if n_layers <= 8 else 12)
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import sys
     sys.path.insert(0, "/root/locate")
     sys.path.insert(0, "/root/gguf-py")

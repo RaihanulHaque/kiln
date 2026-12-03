@@ -53,6 +53,45 @@ Times are medians per photo. What the columns mean (IoU = overlap area / union a
   280 tokens needs a smaller encoder (fewer layers, distilled), not fewer bits.
 - **It rarely invents objects**: under 1% false alarms at every setting.
 
+## Distilled vision encoders (6 and 8 layers)
+
+Trained on 2026-12-03 with `modal_distill_vision.py` on one A100 each (5000 steps of 16 photos,
+about 45 minutes and $1.60 each). Each student starts as evenly spaced teacher layers and learns
+to give the teacher's output tokens; the patch embedding, position tables and connector stay the
+teacher's. Pruning without that training is useless (12 layers: AP50 5.4 and 1.2 on 150 photos).
+Token cosine with the teacher on 256 held-out val2017 photos: 0.67 (6 layers), 0.72 (8 layers).
+Scored on the same 300 photos as above; encoder times on the Ryzen, one run after another.
+
+| encoder | tokens | AP50 | top box right | P@0.25 | R@0.25 | false alarm | encoder | total | file |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| teacher, 16 layers, Q8_0 | 280 | 49.8 | 67.6% | 77.0% | 35.4% | 0.3% | 2.48 s | 2.70 s | 217 MB |
+| **8 layers, Q8_0** | 280 | **46.8** | 62.3% | 75.4% | 33.7% | 1.3% | **1.16 s** | 1.36 s | 140 MB |
+| 8 layers, Q4_0 | 280 | 46.1 | 62.6% | 74.5% | 33.0% | 1.3% | 1.24 s | 1.45 s | 104 MB |
+| teacher, Q8_0 | 140 | 41.4 | 57.8% | 70.8% | 28.1% | 0.7% | 0.87 s | 1.00 s | 217 MB |
+| **6 layers, Q8_0** | 280 | **41.8** | 59.1% | 72.5% | 30.5% | 0.7% | **0.88 s** | 1.08 s | 121 MB |
+| 6 layers, Q4_0 | 280 | 39.9 | 58.1% | 72.4% | 30.7% | 0.7% | 0.93 s | 1.14 s | 94 MB |
+| **8 layers, Q8_0** | 140 | **38.3** | 53.2% | 66.9% | 26.5% | 1.0% | **0.43 s** | 0.56 s | 140 MB |
+| 8 layers, Q4_0 | 140 | 38.4 | 55.6% | 70.0% | 27.0% | 1.3% | 0.48 s | 0.60 s | 104 MB |
+| 6 layers, Q8_0 | 140 | 33.2 | 48.1% | 66.4% | 23.7% | 1.0% | 0.33 s | 0.45 s | 121 MB |
+| 6 layers, Q4_0 | 140 | 33.8 | 49.2% | 67.7% | 24.1% | 0.3% | 0.36 s | 0.49 s | 94 MB |
+| teacher, Q8_0 | 70 | 29.1 | 43.0% | 63.2% | 18.8% | 0.3% | 0.36 s | 0.44 s | 217 MB |
+
+What it says, by time budget for the encoder:
+
+- **about 0.35 to 0.45 s**: the teacher at 70 tokens scores 29.1; the 6-layer student at 140 tokens
+  33.2 in the same time, the 8-layer one 38.3 for 0.07 s more. Fewer layers at more tokens beat
+  more layers at fewer tokens.
+- **about 0.9 s**: the 6-layer student at 280 tokens (41.8) ties the teacher at 140 (41.4).
+- **about 1.2 s**: the 8-layer student at 280 tokens scores 46.8, 3 points under the teacher's best
+  in less than half its time (2.48 s); the teacher has no setting between 0.87 and 2.48 s here.
+- Q4_0 students lose 0 to 2 points and are not faster on this CPU, as for the teacher.
+- False alarms rise a little (0.3% to 1.3%), still rare.
+
+The students were still improving when training stopped (the 8-layer one's held-out cosine rose from
+0.712 at step 3500 to 0.722 at 5000), so longer training would likely close more of the gap. A
+10-layer student ran out of GPU memory at batch 16; the script now uses 12 for 10 layers or more.
+Not measured: phones, and box accuracy with the head retrained for a student.
+
 ## Repeat
 
 ```bash
@@ -65,5 +104,9 @@ unzip -j models/coco/annotations_trainval2017.zip annotations/instances_val2017.
 python experiments/locate/coco_pick.py models/coco/instances_val2017.json models/coco --n 300
 experiments/locate/run_sweep.sh        # about 50 minutes on the Ryzen; raw boxes in experiments/locate/runs/
 ```
+
+Students: `conda run -n ML modal run experiments/locate/modal_distill_vision.py --layers 6,8`, then
+`modal volume get kiln-locate-distill students/ experiments/locate/students/` and
+`experiments/locate/run_students.sh 6 8`.
 
 `coco_score.py --rescore experiments/locate/runs/<name>.json` recomputes the metrics from saved boxes.
