@@ -147,28 +147,37 @@ def distill(n_layers: int, steps: int = 5000, batch: int = 16, lr: float = 1e-4,
         return float(np.mean(cs))
 
     from concurrent.futures import ThreadPoolExecutor
-    pool = ThreadPoolExecutor(8)
+    pool = ThreadPoolExecutor(16)
     t0 = time.time()
     base = evaluate()
     best, best_state, log = base, None, [{"step": 0, "val_cos": round(base, 5)}]
     print(f"[{n_layers}L keep={keep}] start: val token cosine {base:.4f}", flush=True)
-    pos = 0
+    def batch_at(k):  # the k-th training batch, loaded on the thread pool
+        gw, gh = GRIDS[hash((n_layers, k)) % len(GRIDS)]
+        files = [train[(k * batch + i) % len(train)] for i in range(batch)]
+        return [pool.submit(load, f"/vol/coco/train2017/{f}", gw, gh, True) for f in files]
+
+    nxt = batch_at(0)
+    t_wait = t_gpu = 0.0
     for step in range(1, steps + 1):
-        gw, gh = rng.choice(GRIDS)
-        files = [train[(pos + i) % len(train)] for i in range(batch)]
-        pos += batch
-        x = torch.stack(list(pool.map(lambda f: load(f"/vol/coco/train2017/{f}", gw, gh, True), files))).to(dev)
+        tw = time.time()
+        x = torch.stack([f.result() for f in nxt]).to(dev, non_blocking=True)
+        nxt = batch_at(step)          # the next batch loads while the GPU works on this one
+        t_wait += time.time() - tw
+        tg = time.time()
         loss, cos = losses(x)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1.0)
         opt.step()
         sched.step()
-        if step % 500 == 0 or step == steps:
+        torch.cuda.synchronize()
+        t_gpu += time.time() - tg
+        if step % 500 == 0 or step == steps or step == 20:
             v = evaluate()
             log.append({"step": step, "loss": round(loss.item(), 5), "train_cos": round(cos.item(), 5), "val_cos": round(v, 5)})
             print(f"[{n_layers}L] step {step}: loss {loss.item():.4f} train cos {cos.item():.4f} val cos {v:.4f} "
-                  f"({time.time() - t0:.0f} s)", flush=True)
+                  f"({time.time() - t0:.0f} s; per step: waiting for photos {t_wait / step:.2f} s, GPU {t_gpu / step:.2f} s)", flush=True)
             if v > best:
                 best, best_state = v, student.gguf_state()
     os.makedirs("/vol/students", exist_ok=True)
@@ -177,12 +186,15 @@ def distill(n_layers: int, steps: int = 5000, batch: int = 16, lr: float = 1e-4,
     torch.save(out, f"/vol/students/s{n_layers}.pt")
     vol.commit()
     return {"layers": n_layers, "keep": keep, "val_cos_start": round(base, 4), "val_cos_best": round(best, 4),
-            "minutes": round((time.time() - t0) / 60, 1)}
+            "minutes": round((time.time() - t0) / 60, 1),
+            "s_per_step_wait": round(t_wait / steps, 3), "s_per_step_gpu": round(t_gpu / steps, 3)}
 
 
 @app.local_entrypoint()
-def main(layers: str = "6,8,10", steps: int = 5000):
+def main(layers: str = "6,8,10", steps: int = 5000, fetch_only: bool = False):
     print("data:", fetch_data.remote())
+    if fetch_only:
+        return
     runs = [distill.spawn(int(n), steps) for n in layers.split(",")]
     for r in runs:
         print(r.get())
