@@ -968,12 +968,13 @@ pub struct kiln_locate_stats {
     pub media_tokens: i32,
     pub boxes_found: i32,
     pub encode_ms: f64,
+    pub vision_ms: f64,
     pub head_ms: f64,
     pub ms: f64,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of kiln_locate_stats"][::std::mem::size_of::<kiln_locate_stats>() - 48usize];
+    ["Size of kiln_locate_stats"][::std::mem::size_of::<kiln_locate_stats>() - 56usize];
     ["Alignment of kiln_locate_stats"][::std::mem::align_of::<kiln_locate_stats>() - 8usize];
     ["Offset of field: kiln_locate_stats::image_width"]
         [::std::mem::offset_of!(kiln_locate_stats, image_width) - 0usize];
@@ -989,10 +990,12 @@ const _: () = {
         [::std::mem::offset_of!(kiln_locate_stats, boxes_found) - 20usize];
     ["Offset of field: kiln_locate_stats::encode_ms"]
         [::std::mem::offset_of!(kiln_locate_stats, encode_ms) - 24usize];
+    ["Offset of field: kiln_locate_stats::vision_ms"]
+        [::std::mem::offset_of!(kiln_locate_stats, vision_ms) - 32usize];
     ["Offset of field: kiln_locate_stats::head_ms"]
-        [::std::mem::offset_of!(kiln_locate_stats, head_ms) - 32usize];
+        [::std::mem::offset_of!(kiln_locate_stats, head_ms) - 40usize];
     ["Offset of field: kiln_locate_stats::ms"]
-        [::std::mem::offset_of!(kiln_locate_stats, ms) - 40usize];
+        [::std::mem::offset_of!(kiln_locate_stats, ms) - 48usize];
 };
 unsafe extern "C" {
     pub fn kiln_locate(

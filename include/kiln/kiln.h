@@ -624,6 +624,7 @@ typedef struct kiln_locate_stats {
     int32_t media_tokens;         /* image tokens encoded */
     int32_t boxes_found;          /* total detections passing min_score (before out_cap) */
     double  encode_ms;            /* image vision + LM pass */
+    double  vision_ms;            /* of encode_ms, the image encoder (projector) alone; the rest is the LM pass */
     double  head_ms;              /* Dual-Tap box head + NMS */
     double  ms;                   /* total call time */
 } kiln_locate_stats;

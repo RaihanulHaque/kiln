@@ -215,8 +215,8 @@ int main(int argc, char** argv) {
                        q_strs[b.query_index].c_str(), b.score, b.x0, b.y0, b.x1, b.y1,
                        b.x0 * ls.image_width, b.y0 * ls.image_height, b.x1 * ls.image_width, b.y1 * ls.image_height);
             }
-            fprintf(stderr, "          %d box(es) in %.0f ms | encode %.0f ms, head %.1f ms\n",
-                    ls.boxes_found, ls.ms, ls.encode_ms, ls.head_ms);
+            fprintf(stderr, "          %d box(es) in %.0f ms | encode %.0f ms (vision %.0f, LM %.0f), head %.1f ms\n",
+                    ls.boxes_found, ls.ms, ls.encode_ms, ls.vision_ms, ls.encode_ms - ls.vision_ms, ls.head_ms);
         }
         return quit(failed ? 1 : 0);
     }
