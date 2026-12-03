@@ -5,8 +5,10 @@ Run on 2026-12-03 on the Ryzen 5 8500G (Linux x86_64, CPU, 6 threads) with
 `locator-embeddinggemma-2-dualtap-v2-f16.gguf`; projectors made with `scripts/strip_projector.py`
 (vision encoder only).
 
-**Not known yet: whether the box head was trained on COCO.** If it saw val2017 photos, the absolute
-numbers are too high. The comparisons between rows (same photos, same head) hold either way.
+**The box head was trained on 24k COCO train2017 photos** (its card, ryuma007/kiln-locator-embeddinggemma-2-GGUF);
+the 300 photos here are from val2017, so it never trained on them. Its card does not say which photos chose
+its best epoch: if they were val2017, the absolute numbers may be slightly high; the comparisons between rows
+(same photos, same head) hold either way.
 
 ## The sample
 
@@ -111,6 +113,9 @@ unzip -j models/coco/annotations_trainval2017.zip annotations/instances_val2017.
 python experiments/locate/coco_pick.py models/coco/instances_val2017.json models/coco --n 300
 experiments/locate/run_sweep.sh        # about 50 minutes on the Ryzen; raw boxes in experiments/locate/runs/
 ```
+
+The projector files are on Hugging Face: [ryuma007/embeddinggemma-2-vision-distilled-GGUF](https://huggingface.co/ryuma007/embeddinggemma-2-vision-distilled-GGUF)
+(16, 8 and 6 layers, Q8_0 and Q4_0; the 8-layer files are the 10000-step student).
 
 Students: `conda run -n ML modal run experiments/locate/modal_distill_vision.py --layers 6,8`, then
 `modal volume get kiln-locate-distill students/ experiments/locate/students/` and
