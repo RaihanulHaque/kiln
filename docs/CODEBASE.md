@@ -23,6 +23,9 @@ src/backends/llamacpp/
     media.h                         the projector (llama.cpp's mtmd): load it, decode image / audio files, AffinityScope;
                                     shared by embedding models and speech models
     transcript_filter.h             speech models: removes the "language English<asr_text>" header from the streamed text
+    locator.h / locator.cpp         kiln_locate: the Dual-Tap box head (a GGUF with architecture "kiln-locator") as a
+                                    ggml graph, then per-query NMS; the image pass itself is in llamacpp_backend.cpp
+    locator_grid.h                  the patch grid (columns x rows) of an encoded image, recovered from its token count
 src/backends/whispercpp/
     whispercpp_backend.cpp          Whisper and Parakeet through whisper.cpp's two libraries: sniff the file, load, decode
                                     the audio (its own static miniaudio), stream the segments, timings
@@ -31,7 +34,8 @@ src/backends/ocr/                   OCRia-nano-1 text recognition on ggml (no ll
     ocr_graph.cpp                   runs one converted ONNX graph (detector, router or a recognizer) as a ggml graph
     ocr_image.cpp                   resize, grey, perspective crop, components, rotated rectangles, to OpenCV's definitions
 scripts/convert_ocria.py            OCRia-nano-1's ONNX files -> one GGUF: weights, each graph as JSON, charsets
-tools/kiln-cli/main.cpp             command-line harness; --chat, --think, --think-budget, --ask (decision models, and embedding models; with --media a decision about an image), --embed / --query / --mmproj / --media (embedding models), --transcribe (speech models), --speak / --voice (text to speech), --ocr / --boxes / --quads (OCR)
+scripts/convert_locator.py          a trained Dual-Tap V2 checkpoint -> the box head GGUF (F16, about 2.7 MB)
+tools/kiln-cli/main.cpp             command-line harness; --chat, --think, --think-budget, --ask (decision models, and embedding models; with --media a decision about an image), --embed / --query / --mmproj / --media (embedding models), --transcribe (speech models), --speak / --voice (text to speech), --ocr / --boxes / --quads (OCR), --locator / --locate / --min-score (object boxes)
 tools/kiln-bench/main.cpp           resource sampler + repeated-run benchmark for chat, decision, embedding and speech models
 tools/barrier-lab/main.cpp          standalone experiment (not in the CMake build): split work + ggml-style barrier
 tests/test_core.cpp                 the C test suite (host and device)

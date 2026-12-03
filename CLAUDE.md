@@ -28,7 +28,7 @@ CLI and benchmark tools, and a Flutter plugin. Targets are Android, iOS and desk
 git submodule update --init --recursive      # CMake also does this if the submodule is empty
 cmake --preset host && cmake --build --preset host -j
 scripts/fetch_models.sh --media --speech --ocr   # test GGUFs into models/ (~1.7 GB, plus 0.9 GB of image / audio encoders, 1.9 GB for the speech models, 16 MB for OCR)
-./build/host/kiln-tests models               # 656 checks at 0.7.0 (35 of them OCR); without --media the image / audio tests are skipped
+./build/host/kiln-tests models               # 685 checks at 0.8.0 (35 of them OCR); without --media the image / audio tests are skipped
 ./build/host/kiln-cli -m models/<file>.gguf --chat
 ```
 
@@ -162,7 +162,7 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   NDK folders also hold a static libc that crashes a dynamic program. Windows stops with a message.
 - **The Kotlin binding (`android/`) is written by hand.** A `kiln.h` change needs the C call in
   `kiln_jni.cpp`, the `external fun` in `Native.kt` and the Kotlin type; the host test
-  `probeVersionAndDefaults` compares the Kotlin defaults with kiln's and the version with "0.6.0"
+  `probeVersionAndDefaults` compares the Kotlin defaults with kiln's and the version with "0.8.0"
   (bump it with the rest). Strings cross JNI as UTF-8 byte arrays, never `jstring` (modified UTF-8
   breaks emoji). Each callback piece is a local reference and must be deleted at once: Android
   allows only a few hundred.
@@ -210,7 +210,14 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   reproduces the table (KL divergence from F16 on the host, kiln-bench on the phone).
 - `third_party/llama.cpp` has its own `CLAUDE.md`/`AGENTS.md`; those are for that project, not this one.
 
-## Not yet verified (as of 0.7.0)
+## Not yet verified (as of 0.8.0)
+
+0.8.0 (`kiln_locate`, object boxes from EmbeddingGemma 2 and a Dual-Tap box head): `kiln-tests models`
+gives 685 passed on Linux x86 on 2026-12-03, with `cargo test` and the Kotlin host tests. Still open:
+a phone, macOS, iOS; `kiln_locate` in the Flutter, Kotlin, Rust and React Native APIs (only the
+generated bindings have it); a box-accuracy reference for the head (the tests check synthetic shapes).
+
+## Earlier (0.7.0)
 
 0.7.0 (decisions with an embedding model, `kiln_decide_media`): `kiln-tests models` gives 647
 passed on Linux x86 on 2026-11-29, with `cargo test`, the Kotlin host tests (Gradle, JDK 17) and
