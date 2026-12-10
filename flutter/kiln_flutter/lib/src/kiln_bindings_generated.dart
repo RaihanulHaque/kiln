@@ -419,7 +419,7 @@ class KilnBindings {
       >();
 
   /// Thread-safe. Stops the call running on this context (kiln_chat, kiln_generate, kiln_decide,
-  /// kiln_embed*, kiln_transcribe, kiln_speak, kiln_ocr), which returns KILN_ERR_CANCELLED. It counts from the
+  /// kiln_embed*, kiln_transcribe, kiln_speak, kiln_ocr, kiln_locate), which returns KILN_ERR_CANCELLED. It counts from the
   /// moment the call starts, prompt rendering included. With no call running it does nothing: it
   /// never stops a later call.
   void kiln_cancel(ffi.Pointer<kiln_context> c) {
@@ -849,6 +849,109 @@ class KilnBindings {
           kiln_ocr_cb,
           ffi.Pointer<ffi.Void>,
           ffi.Pointer<kiln_ocr_stats>,
+        )
+      >();
+
+  /// Loads a Dual-Tap box head GGUF for an embedding model. Call after kiln_model_load
+  /// (and kiln_model_load_projector before calling kiln_locate); freed with the model.
+  /// out may be NULL. Returns KILN_ERR_NOT_SUPPORTED on non-embedding models.
+  kiln_status kiln_model_load_locator(
+    ffi.Pointer<kiln_model> m,
+    ffi.Pointer<ffi.Char> path,
+    ffi.Pointer<kiln_locator_info> out,
+  ) {
+    return kiln_status.fromValue(_kiln_model_load_locator(m, path, out));
+  }
+
+  late final _kiln_model_load_locatorPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<kiln_model>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<kiln_locator_info>,
+          )
+        >
+      >('kiln_model_load_locator');
+  late final _kiln_model_load_locator = _kiln_model_load_locatorPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<kiln_model>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<kiln_locator_info>,
+        )
+      >();
+
+  kiln_locate_options kiln_locate_options_default() {
+    return _kiln_locate_options_default();
+  }
+
+  late final _kiln_locate_options_defaultPtr =
+      _lookup<ffi.NativeFunction<kiln_locate_options Function()>>(
+        'kiln_locate_options_default',
+      );
+  late final _kiln_locate_options_default = _kiln_locate_options_defaultPtr
+      .asFunction<kiln_locate_options Function()>();
+
+  /// Locates each query in `image` (jpg, png, bmp, gif: path or bytes) and writes up to
+  /// `out_cap` boxes sorted by descending score into `out_boxes`. `*n_boxes` receives the
+  /// number of boxes written (may be NULL if stats->boxes_found is used). Blocking;
+  /// kiln_cancel stops it. opts and stats may be NULL.
+  /// Needs kiln_model_load_projector and kiln_model_load_locator first.
+  kiln_status kiln_locate(
+    ffi.Pointer<kiln_context> c,
+    ffi.Pointer<kiln_media> image,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> queries,
+    int n_queries,
+    ffi.Pointer<kiln_locate_options> opts,
+    ffi.Pointer<kiln_box> out_boxes,
+    int out_cap,
+    ffi.Pointer<ffi.Int32> n_boxes,
+    ffi.Pointer<kiln_locate_stats> stats,
+  ) {
+    return kiln_status.fromValue(
+      _kiln_locate(
+        c,
+        image,
+        queries,
+        n_queries,
+        opts,
+        out_boxes,
+        out_cap,
+        n_boxes,
+        stats,
+      ),
+    );
+  }
+
+  late final _kiln_locatePtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<kiln_context>,
+            ffi.Pointer<kiln_media>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Int32,
+            ffi.Pointer<kiln_locate_options>,
+            ffi.Pointer<kiln_box>,
+            ffi.Int32,
+            ffi.Pointer<ffi.Int32>,
+            ffi.Pointer<kiln_locate_stats>,
+          )
+        >
+      >('kiln_locate');
+  late final _kiln_locate = _kiln_locatePtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<kiln_context>,
+          ffi.Pointer<kiln_media>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          int,
+          ffi.Pointer<kiln_locate_options>,
+          ffi.Pointer<kiln_box>,
+          int,
+          ffi.Pointer<ffi.Int32>,
+          ffi.Pointer<kiln_locate_stats>,
         )
       >();
 
@@ -1682,6 +1785,113 @@ final class kiln_ocr_stats extends ffi.Struct {
   external bool stopped_by_user;
 }
 
+/// Open-vocabulary object localization on top of a multimodal embedding model
+/// (EmbeddingGemma 2) plus its projector (mmproj) and a small Dual-Tap box head
+/// GGUF (~2.6 MB, converted with scripts/convert_locator.py).
+///
+/// Call kiln_model_load, kiln_model_load_projector, and kiln_model_load_locator
+/// once, then call kiln_locate on any image with one or more text queries (e.g.
+/// "a bottle", "a person"). The image is encoded once and scored against every
+/// query in a few milliseconds on CPU; query text vectors are cached on the context.
+final class kiln_locator_info extends ffi.Struct {
+  /// pre-LM vision feature dimension (e.g. 512)
+  @ffi.Int32()
+  external int d_pre;
+
+  /// post-LM aligned embedding dimension (e.g. 768)
+  @ffi.Int32()
+  external int d_post;
+
+  /// head architecture version (2 = DualTapV2)
+  @ffi.Int32()
+  external int version;
+
+  /// parameter count of the box head
+  @ffi.Int64()
+  external int n_params;
+
+  /// resident weight memory of the box head
+  @ffi.Uint64()
+  external int head_bytes;
+}
+
+final class kiln_locate_options extends ffi.Struct {
+  /// drop boxes below this confidence (0..1); <= 0 = 0.25
+  @ffi.Float()
+  external double min_score;
+
+  /// non-maximum suppression IoU threshold (0..1); <= 0 = 0.45
+  @ffi.Float()
+  external double nms_iou;
+
+  /// max boxes returned per query; <= 0 = 5
+  @ffi.Int32()
+  external int max_boxes;
+}
+
+final class kiln_box extends ffi.Struct {
+  /// index into the caller's queries[] array
+  @ffi.Int32()
+  external int query_index;
+
+  /// normalized box coordinates in 0..1 (left, top, right, bottom)
+  @ffi.Float()
+  external double x0;
+
+  @ffi.Float()
+  external double y0;
+
+  @ffi.Float()
+  external double x1;
+
+  @ffi.Float()
+  external double y1;
+
+  /// detection confidence in 0..1
+  @ffi.Float()
+  external double score;
+}
+
+final class kiln_locate_stats extends ffi.Struct {
+  @ffi.Int32()
+  external int image_width;
+
+  @ffi.Int32()
+  external int image_height;
+
+  /// patch grid width
+  @ffi.Int32()
+  external int grid_w;
+
+  /// patch grid height
+  @ffi.Int32()
+  external int grid_h;
+
+  /// image tokens encoded
+  @ffi.Int32()
+  external int media_tokens;
+
+  /// total detections passing min_score (before out_cap)
+  @ffi.Int32()
+  external int boxes_found;
+
+  /// image vision + LM pass
+  @ffi.Double()
+  external double encode_ms;
+
+  /// of encode_ms, the image encoder (projector) alone; the rest is the LM pass
+  @ffi.Double()
+  external double vision_ms;
+
+  /// Dual-Tap box head + NMS
+  @ffi.Double()
+  external double head_ms;
+
+  /// total call time
+  @ffi.Double()
+  external double ms;
+}
+
 /// ------------------------------------------------------------------ */
 /// /* Logging                                                             */
 /// /* ------------------------------------------------------------------
@@ -1719,7 +1929,7 @@ typedef kiln_log_cb = ffi.Pointer<ffi.NativeFunction<kiln_log_cbFunction>>;
 
 const int KILN_VERSION_MAJOR = 0;
 
-const int KILN_VERSION_MINOR = 7;
+const int KILN_VERSION_MINOR = 8;
 
 const int KILN_VERSION_PATCH = 0;
 

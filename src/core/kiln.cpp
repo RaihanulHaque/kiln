@@ -249,6 +249,52 @@ kiln_status kiln_ocr(kiln_context* c, const kiln_media* image, const kiln_ocr_op
     return s;
 }
 
+kiln_status kiln_model_load_locator(kiln_model* m, const char* path, kiln_locator_info* out) {
+    if (!m || !path) return set_error(KILN_ERR_INVALID_ARG, "null handle/path");
+    kiln_locator_info info{};
+    kiln_status s = m->impl->load_locator(path, info);
+    if (out) *out = info;
+    return s;
+}
+
+kiln_locate_options kiln_locate_options_default(void) {
+    kiln_locate_options o{};
+    o.min_score = 0.25f;
+    o.nms_iou   = 0.45f;
+    o.max_boxes = 5;
+    return o;
+}
+
+kiln_status kiln_locate(kiln_context* c, const kiln_media* image,
+                        const char* const* queries, int32_t n_queries,
+                        const kiln_locate_options* opts,
+                        kiln_box* out_boxes, int32_t out_cap,
+                        int32_t* n_boxes,
+                        kiln_locate_stats* stats) {
+    kiln_locate_stats st{};
+    if (stats) *stats = st;
+    if (n_boxes) *n_boxes = 0;
+    if (!c || !image || !queries || n_queries <= 0)
+        return set_error(KILN_ERR_INVALID_ARG, "null handle/image/queries or n_queries <= 0");
+    if (!image->path && (!image->data || image->size == 0))
+        return set_error(KILN_ERR_INVALID_ARG, "image without path or data");
+    for (int32_t i = 0; i < n_queries; ++i)
+        if (!queries[i] || !*queries[i])
+            return set_error(KILN_ERR_INVALID_ARG, "empty query string");
+    if (out_cap < 0 || (out_cap > 0 && !out_boxes))
+        return set_error(KILN_ERR_INVALID_ARG, "bad out_boxes/out_cap");
+    kiln_locate_options o = opts ? *opts : kiln_locate_options_default();
+    if (o.min_score <= 0.f) o.min_score = 0.25f;
+    if (o.nms_iou   <= 0.f) o.nms_iou   = 0.45f;
+    if (o.max_boxes <= 0)   o.max_boxes = 5;
+    int32_t written = 0;
+    CallScope call(*c->impl);
+    kiln_status s = c->impl->locate(*image, queries, n_queries, o, out_boxes, out_cap, written, st);
+    if (n_boxes) *n_boxes = written;
+    if (stats) *stats = st;
+    return s;
+}
+
 kiln_transcribe_options kiln_transcribe_options_default(void) {
     kiln_transcribe_options o{}; o.language = nullptr; o.prompt = nullptr; o.max_tokens = 0; return o;
 }

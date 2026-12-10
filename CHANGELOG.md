@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+Where it was run: Linux x86 (Ryzen 5 8500G) only, on 2026-12-03: `kiln-tests models` gives 685
+passed, `cargo test` and the Kotlin host tests through Gradle (14) pass. Not run on a phone,
+macOS or iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Native APIs
+(the generated Flutter and Rust bindings have the C functions).
+
+- **Open-vocabulary object localization (`kiln_locate`, `kiln_model_load_locator`).**
+  Multimodal embedding models (EmbeddingGemma 2) with a loaded projector (`mmproj`) and a
+  2.65 MB Dual-Tap F16 box head GGUF (`scripts/convert_locator.py`) now predict normalized
+  bounding boxes for arbitrary text queries in pure `ggml` C++ (no PyTorch or ONNX runtime):
+  - Taps both pre-LM `mtmd` vision features (512d) and post-LM unpooled patch embeddings (768d)
+    in a single image pass, caching embedded query text vectors on the context.
+  - Runs the Dual-Tap V2 Conv2D + global-context head and per-query NMS natively in `ggml`.
+    On the Ryzen, 3 queries on a 448 x 448 image (9 x 9 patches): head 5.5 to 5.9 ms, image
+    encode about 540 ms.
+  - The patch grid is recovered from the token count (`locator_grid.h`, unit-tested): mtmd
+    reports it only for M-RoPE projectors.
+  - CLI support via `kiln-cli --locator <head.gguf> --locate <image> --query "a bottle,a person"`.
+  - `kiln_locate_stats.vision_ms`: the image encoder's share of `encode_ms`. On the Ryzen, a
+    4032 x 3024 photo: 2.35 s of 2.65 s at 280 tokens, 0.87 of 1.09 s at 140, 0.36 of 0.54 s at 70.
+- `scripts/strip_projector.py` keeps one encoder of a projector that has two. EmbeddingGemma 2's
+  becomes 217 MB instead of 555 MB with the vision encoder only (tensors copied, same boxes);
+  `kiln-cli --locate` peaks at 774 MB instead of 1094 MB.
+  `--type q4_0` / `q5_0` requantizes the kept encoder: 144 / 162 MB.
+- `experiments/locate/`: box quality on 300 COCO val2017 photos (`RESULTS.md`). AP50 49.8 at 280
+  image tokens, 41.4 at 140, 29.1 at 70; the Q4_0 and Q5_0 vision encoders within 0.8 of Q8_0 at
+  each count. Ryzen only. The box head was trained on COCO train2017; these photos are val2017.
+- Distilled vision encoders for EmbeddingGemma 2 (`experiments/locate/modal_distill_vision.py`,
+  `scripts/prune_projector.py`): 6- and 8-layer students of the 16-layer encoder, run by kiln with
+  no code change (the projector file has fewer layers). On the 300 COCO photos, 8 layers at 280 tokens
+  (10000 training steps): AP50 47.3 with a 1.18 s encoder against 49.8 and 2.48 s; at about 0.45 s,
+  38.8 (8 layers, 140 tokens) against 29.1 (16 layers, 70 tokens). The files are on Hugging Face
+  (`ryuma007/embeddinggemma-2-vision-distilled-GGUF`), not in the repo.
+
 ## 0.7.0 (unreleased)
 
 Where it was run: `kiln-tests models` gives 647 passed on Linux x86 (Ryzen 5 8500G) on 2026-11-29,
