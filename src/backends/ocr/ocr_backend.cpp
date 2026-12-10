@@ -17,7 +17,7 @@
 #include "../../core/internal.h"
 #include "../../probe/fast_cores.h"
 #include "../llamacpp/media.h"   // AffinityScope
-#include "ocr_graph.h"
+#include "../../graph/graph.h"
 #include "ocr_image.h"
 
 #include "ggml.h"
@@ -45,6 +45,8 @@
 namespace {
 
 using namespace kiln::ocr;
+using kiln::graph::Graph;
+using kiln::graph::Tensor;
 using clock_t_ = std::chrono::steady_clock;
 double ms_since(clock_t_::time_point t0) { return std::chrono::duration<double, std::milli>(clock_t_::now() - t0).count(); }
 

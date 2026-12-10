@@ -137,7 +137,9 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
 - **OCR (`kiln_ocr`) is OCRia-nano-1, run by kiln's own small ggml engine** (`src/backends/ocr/`), not
   llama.cpp: a detector, a router and four recognizers converted from ONNX by `scripts/convert_ocria.py`
   into one GGUF with architecture `ocria`, which only the OCR backend accepts (it is registered first).
-  `ocr_graph.cpp` builds each graph's ggml calls from the JSON in the file; the page steps around them
+  The ONNX conversion is the general `scripts/kgraph_convert.py` and the graph engine is `src/graph/graph.cpp`
+  (kgraph, `docs/GRAPH_FORMAT.md`); files made before it keep the graphs under `ocria.<net>.graph` and still load.
+  `graph.cpp` builds each graph's ggml calls from the JSON in the file; the page steps around them
   are a port of LiteParse's `ocria` engine and keep its constants. The reference is ONNX Runtime on the
   same input tensor (every graph within 1e-6) and, for whole lines, OpenCV crops at the quad
   `kiln-cli --quads` prints. The Latin recognizer is 8-bit: its FakeQuant must divide by the scale and
