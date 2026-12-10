@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1505,6 +1506,69 @@ static void test_locate(const std::string& path, const std::string& mmproj, cons
     }
 }
 
+// The box head as a kgraph graph (locator.version 3, scripts/locator_to_kgraph.py) against the
+// hand-written one (version 2) it was made from: two models, the same image and queries, every
+// box of every patch (no score floor, no NMS). Version 2 runs its convolutions with F16 kernels
+// on F16 copies of the activations, version 3 in F32, so they agree closely, not exactly.
+static void test_locate_kgraph(const std::string& path, const std::string& mmproj, const std::string& v2,
+                               const std::string& v3, const std::string& media) {
+    SECTION("kiln_locate: kgraph head (v3) against the hand-written head (v2)");
+    const std::string red = media + "/red_circle.png", inv = media + "/invoice.png";
+    if (!exists(path) || !exists(mmproj) || !exists(v2) || !exists(v3) || !exists(red) || !exists(inv)) {
+        fprintf(stderr, "  SKIP (missing model, projector, a head (scripts/locator_to_kgraph.py makes v3) or test images)\n");
+        return;
+    }
+    kiln_model* m[2] = {nullptr, nullptr};
+    kiln_context* c[2] = {nullptr, nullptr};
+    kiln_locator_info li[2]{};
+    const std::string* heads[2] = {&v2, &v3};
+    for (int i = 0; i < 2; ++i) {
+        CHECK(kiln_model_load(path.c_str(), nullptr, &m[i]) == KILN_OK, "%s", kiln_last_error());
+        if (!m[i]) break;
+        CHECK(kiln_context_create(m[i], nullptr, &c[i]) == KILN_OK, "%s", kiln_last_error());
+        CHECK(kiln_model_load_locator(m[i], heads[i]->c_str(), &li[i]) == KILN_OK, "%s", kiln_last_error());
+        CHECK(kiln_model_load_projector(m[i], mmproj.c_str(), nullptr, nullptr) == KILN_OK, "%s", kiln_last_error());
+    }
+    if (c[0] && c[1]) {
+        CHECK(li[0].version == 2 && li[1].version == 3 && li[1].d_pre == li[0].d_pre && li[1].d_post == li[0].d_post,
+              "versions %d / %d", li[0].version, li[1].version);
+        const char* qs[3] = {"a red circle", "text", "a bus"};
+        kiln_locate_options o = kiln_locate_options_default();
+        o.min_score = 1e-9f; o.nms_iou = 2.f; o.max_boxes = 100000;   // every patch's box (0 would mean the default 0.25)
+        for (const std::string* img : {&red, &inv}) {
+            kiln_media md = {img->c_str(), nullptr, 0};
+            static kiln_box b[2][4096];
+            int32_t nb[2] = {0, 0};
+            for (int i = 0; i < 2; ++i)
+                CHECK(kiln_locate(c[i], &md, qs, 3, &o, b[i], 4096, &nb[i], nullptr) == KILN_OK, "%s", kiln_last_error());
+            CHECK(nb[0] == nb[1] && nb[0] > 0, "box counts %d / %d", nb[0], nb[1]);
+            // each v2 box against the nearest v3 box of the same query (both lists are sorted by
+            // score, so near-ties can swap places; matching by value does not care)
+            float worst = 0.f, worst_score = 0.f;
+            for (int32_t i = 0; i < nb[0]; ++i) {
+                float best = 1e9f, best_s = 0.f;
+                for (int32_t k = 0; k < nb[1]; ++k) {
+                    if (b[1][k].query_index != b[0][i].query_index) continue;
+                    const float d = std::max({std::fabs(b[0][i].x0 - b[1][k].x0), std::fabs(b[0][i].y0 - b[1][k].y0),
+                                              std::fabs(b[0][i].x1 - b[1][k].x1), std::fabs(b[0][i].y1 - b[1][k].y1),
+                                              std::fabs(b[0][i].score - b[1][k].score)});
+                    if (d < best) { best = d; best_s = std::fabs(b[0][i].score - b[1][k].score); }
+                }
+                worst = std::max(worst, best);
+                worst_score = std::max(worst_score, best_s);
+            }
+            const bool same_top = nb[0] > 0 && b[0][0].query_index == b[1][0].query_index;
+            CHECK(worst < 0.01f && same_top, "%s: worst box difference %.5f (score %.5f), top query %d / %d",
+                  img->c_str(), worst, worst_score, b[0][0].query_index, b[1][0].query_index);
+            fprintf(stderr, "  %s: %d boxes, largest difference %.5f (score %.5f)\n", img->c_str(), nb[0], worst, worst_score);
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (c[i]) kiln_context_free(c[i]);
+        if (m[i]) kiln_model_free(m[i]);
+    }
+}
+
 int main(int argc, char** argv) {
     std::string dir = argc > 1 ? argv[1] : "models";
     kiln_set_log_level(KILN_LOG_ERROR);
@@ -1540,6 +1604,8 @@ int main(int argc, char** argv) {
     test_ocr(dir + "/ocria-nano-1.gguf", dir + "/LiquidAI_LFM2.5-350M_Q4_K_M.gguf", media);
     test_locate(dir + "/embeddinggemma-2-UD-Q4_K_XL.gguf", dir + "/mmproj-embeddinggemma-2-Q8_0.gguf",
                 dir + "/locator-embeddinggemma-2-dualtap-v2-f16.gguf", dir + "/LiquidAI_LFM2.5-350M_Q4_K_M.gguf", media);
+    test_locate_kgraph(dir + "/embeddinggemma-2-UD-Q4_K_XL.gguf", dir + "/mmproj-embeddinggemma-2-Q8_0.gguf",
+                       dir + "/locator-embeddinggemma-2-dualtap-v2-f16.gguf", dir + "/locator-embeddinggemma-2-dualtap-v3.gguf", media);
     fprintf(stderr, "\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -149,6 +149,12 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   graph node at a time with `ggml_graph_view` (ggml-impl.h) before guessing where the time goes:
   on 2026-11-25 the 8-bit rounding as five ggml ops was two thirds of the Latin recognizer. The license of the weights is not open; kiln ships none.
   The A17 test run is described in `docs/devices/galaxy-a17-5g.md`.
+- **The `kiln_locate` box head comes in two versions.** Version 2 (`scripts/convert_locator.py`, F16) runs the
+  hand-written ggml graph in `locator.cpp`. Version 3 (`scripts/locator_to_kgraph.py`, made from a version-2
+  file) is the same network as a kgraph graph, run by `src/graph/graph.cpp`. It is within 0.0005 of version 2
+  on every box and was about 25% faster on the Ryzen (`docs/GRAPH_FORMAT.md` §8). `test_locate_kgraph`
+  compares them when `models/locator-embeddinggemma-2-dualtap-v3.gguf` exists. `kiln_locate` turns a
+  `min_score` of 0 or less into 0.25, so a test that wants every box passes a tiny positive value.
 - **ffigen on Linux needs clang's own headers.** With only `libclang-21` installed it stops at
   `stddef.h`; pass `--compiler-opts "-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/19/include"`.
   A failed run writes an empty bindings file: check `git diff --stat` before committing.

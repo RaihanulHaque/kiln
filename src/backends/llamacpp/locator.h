@@ -1,12 +1,15 @@
 // Native ggml implementation of the Dual-Tap open-vocabulary bounding box head
 // (DualTapBoxHeadV2) for kiln_locate.
 //
-// Weights are loaded from a ~2.6 MB GGUF produced by scripts/convert_locator.py
-// (general.architecture = "kiln-locator", locator.version = 2).
-// Runs pure ggml on CPU (no PyTorch/ONNX dependency).
+// Weights are loaded from a GGUF with general.architecture = "kiln-locator":
+//   version 2 (scripts/convert_locator.py, ~2.6 MB, F16): the network is built by hand below;
+//   version 3 (scripts/locator_to_kgraph.py, F32): the same network as a kgraph graph
+//     ("kgraph.head.graph"), run by kiln::graph (docs/GRAPH_FORMAT.md).
+// Both prepare the inputs and decode the boxes the same way. Runs pure ggml on CPU.
 #pragma once
 #include "../../core/internal.h"
 #include "locator_grid.h"
+#include "../../graph/graph.h"
 
 #include "ggml.h"
 #include "ggml-backend.h"
@@ -75,6 +78,9 @@ private:
     ResBlock     res4_{};
     ggml_tensor* out_w_   = nullptr;
     ggml_tensor* out_b_   = nullptr;
+
+    kiln::graph::Graph graph_;      // version 3
+    bool               kgraph_ = false;
 
     mutable std::mutex mutex_;
 };

@@ -54,6 +54,8 @@ ggml_tensor* conv_bias_gn(ggml_context* ctx, ggml_tensor* x,
 
 void LocatorHead::free() {
     std::lock_guard<std::mutex> lock(mutex_);
+    graph_ = kiln::graph::Graph();
+    kgraph_ = false;
     if (weights_ctx_) {
         ggml_free(weights_ctx_);
         weights_ctx_ = nullptr;
@@ -96,8 +98,8 @@ kiln_status LocatorHead::load(const char* path, int32_t expected_d_post, kiln_lo
     const int32_t vis_ch = get_u32("locator.vis_ch", 64);
     const int32_t hidden = get_u32("locator.hidden", 128);
 
-    if (ver != 2)
-        return fail(KILN_ERR_MODEL_LOAD, "unsupported locator version " + std::to_string(ver) + " (expected 2)");
+    if (ver != 2 && ver != 3)
+        return fail(KILN_ERR_MODEL_LOAD, "unsupported locator version " + std::to_string(ver) + " (expected 2 or 3)");
     if (expected_d_post > 0 && d_post != expected_d_post)
         return fail(KILN_ERR_MODEL_LOAD, "locator d_post (" + std::to_string(d_post) +
                     ") does not match model n_embd (" + std::to_string(expected_d_post) + ")");
@@ -116,7 +118,14 @@ kiln_status LocatorHead::load(const char* path, int32_t expected_d_post, kiln_lo
         return load_cgn(r.c1, p, 0, 1) && load_cgn(r.c2, p, 3, 4);
     };
 
-    if (!load_cgn(vis_compress_, "vis_compress", 0, 1) ||
+    if (ver == 3) {
+        std::string err;
+        kiln::graph::Graph gr;
+        if (!gr.load(gctx, wctx, "head", err)) return fail(KILN_ERR_MODEL_LOAD, "locator: " + err);
+        if (gr.n_inputs() != 2) return fail(KILN_ERR_MODEL_LOAD, "locator: the head graph must take two inputs (vis_in, q_ch)");
+        graph_ = std::move(gr);
+        kgraph_ = true;
+    } else if (!load_cgn(vis_compress_, "vis_compress", 0, 1) ||
         !load_cgn(stem_,         "stem",         0, 1) ||
         !load_res(res1_,         "res1") ||
         !load_res(res2_,         "res2") ||
@@ -260,6 +269,27 @@ kiln_status LocatorHead::predict(const float* pre_n, const float* post_n,
         }
     }
 
+    std::vector<float> out_buf((size_t)Q * 5 * N);
+    if (kgraph_) {
+        // 4 (version 3). The kgraph graph: inputs (1, d_pre + d_post, ny, nx) and (Q, 8, ny, nx),
+        // output (Q, 5, ny, nx); in ONNX order that is exactly the layout of the buffers above
+        ggml_backend_t backend = ggml_backend_cpu_init();
+        if (!backend) return set_error(KILN_ERR_INTERNAL, "failed to init CPU backend for locator");
+        ggml_backend_cpu_set_n_threads(backend, std::max(1, n_threads));
+        if (tp) ggml_backend_cpu_set_threadpool(backend, tp);
+        std::vector<kiln::graph::Tensor> outs;
+        std::string err;
+        bool ok;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);       // the graph keeps its activation memory between runs
+            ok = graph_.run(backend, {{{1, d_pre + d_post, ny, nx}, vis_in_buf.data()}, {{Q, 8, ny, nx}, q_ch_buf.data()}}, outs, err);
+        }
+        ggml_backend_free(backend);
+        if (!ok) return set_error(KILN_ERR_BACKEND, "locator: " + err);
+        if (outs.size() != 1 || outs[0].data.size() != out_buf.size())
+            return set_error(KILN_ERR_BACKEND, "locator: the head graph's output is not (Q, 5, ny, nx)");
+        out_buf = std::move(outs[0].data);
+    } else {
     // 4. Build and run the ggml computation graph on CPU
     const size_t meta_bytes = ggml_tensor_overhead() * 512 + ggml_graph_overhead_custom(512, false);
     std::vector<uint8_t> meta_buf(meta_bytes);
@@ -339,7 +369,6 @@ kiln_status LocatorHead::predict(const float* pre_n, const float* post_n,
     ggml_backend_tensor_set(t_q_ch,   q_ch_buf.data(),   0, q_ch_buf.size() * sizeof(float));
 
     const ggml_status gs = ggml_backend_graph_compute(backend, gf);
-    std::vector<float> out_buf((size_t)Q * 5 * N);
     if (gs == GGML_STATUS_SUCCESS) {
         ggml_backend_tensor_get(out_t, out_buf.data(), 0, out_buf.size() * sizeof(float));
     }
@@ -350,6 +379,7 @@ kiln_status LocatorHead::predict(const float* pre_n, const float* post_n,
 
     if (gs != GGML_STATUS_SUCCESS)
         return set_error(KILN_ERR_BACKEND, "locator ggml graph compute failed");
+    }
 
     // 5. Decode boxes + per-query NMS
     std::vector<kiln_box> all_kept;
