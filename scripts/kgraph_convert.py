@@ -8,8 +8,9 @@
 
 What goes in the file:
   - general.architecture = --arch (the kiln backend that owns the file checks it);
-  - kgraph.version (uint32) and kgraph.nets (the network names, in order);
-  - for each network, its weights as F32 tensors named "<net>.<n>" (ONNX names are longer than
+  - kgraph.version (uint32: 1, or 2 when the file holds F16 weights) and kgraph.nets (the network names, in order);
+  - for each network, its weights as F32 tensors (with --f16, the matrices of plain convolutions
+    and Gemm as F16) named "<net>.<n>" (ONNX names are longer than
     ggml allows), and its graph as JSON under "kgraph.<net>.graph":
         {"inputs":  [{"name", "dtype", "shape"}],     a shape may hold names: ["N", 3, "H", "W"]
          "outputs": [{"name", "onnx"}],               "onnx": the ONNX tensor it equals
@@ -38,6 +39,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import gguf  # noqa: E402
 
 VERSION = 1
+VERSION_F16 = 2      # the first version whose files may hold F16 weights
 # ops kiln's graph engine builds (src/graph/graph.cpp, is_supported_op); change both together
 SUPPORTED = {"Conv", "Relu", "Sigmoid", "Add", "Sub", "Mul", "Resize", "Concat", "ReduceSum",
              "ReduceMean", "ReduceMax", "Squeeze", "Gemm", "FakeQuant", "Exp",
@@ -66,8 +68,9 @@ def value_spec(v):
             "shape": [d.dim_param if d.dim_param else d.dim_value for d in t.shape.dim]}
 
 
-def convert_net(path, name, writer, outputs=None, log=print):
-    """Add one network to `writer`. `outputs`: ONNX tensor names to stop at (default: the graph's own)."""
+def convert_net(path, name, writer, outputs=None, log=print, f16=False):
+    """Add one network to `writer`. `outputs`: ONNX tensor names to stop at (default: the graph's own).
+    f16: store the matrix weights in F16 (open the writer with f16=True too)."""
     m = onnx.load(path)
     g = m.graph
     init = {t.name: numpy_helper.to_array(t) for t in g.initializer}
@@ -160,13 +163,15 @@ def convert_net(path, name, writer, outputs=None, log=print):
     if unsupported:
         raise SystemExit(f"{name}: ops kiln does not run: {', '.join(sorted(unsupported))}")
 
-    # store every weight a node reads, under a short name
+    # store every weight a node reads, under a short name; with f16, the matrices a plain
+    # convolution or a Gemm multiplies by go in F16 (half the bytes) and everything else F32
     tensors = {}
     used = {i for nd in nodes for i in nd["in"] if i in weights}
+    half = {i for i in used if f16 and all(f16_ok(nd, j, weights) for nd in nodes for j, x in enumerate(nd["in"]) if x == i)}
     for k in sorted(used):
         t = f"{name}.{len(tensors)}"
         tensors[k] = t
-        writer.add_tensor(t, np.ascontiguousarray(weights[k], dtype=np.float32))
+        writer.add_tensor(t, np.ascontiguousarray(weights[k], dtype=np.float16 if k in half else np.float32))
     for nd in nodes:
         nd["in"] = [("w:" + tensors[i]) if i in tensors else i for i in nd["in"]]
 
@@ -177,14 +182,30 @@ def convert_net(path, name, writer, outputs=None, log=print):
     writer.add_string(f"kgraph.{name}.graph", json.dumps(graph, separators=(",", ":")))
     ops = sorted({nd["op"] for nd in nodes})
     log(f"  {name}: {len(nodes)} nodes, {len(tensors)} tensors, "
-        f"{sum(weights[k].size for k in used)} weights, ops {ops}, outputs {want}")
+        f"{sum(weights[k].size for k in used)} weights ({sum(weights[k].size for k in half)} in F16), "
+        f"ops {ops}, outputs {want}")
     return graph
 
 
-def open_writer(path, arch, nets):
-    """A GGUFWriter with the kgraph header keys; add the networks, then finish()."""
+def f16_ok(nd, j, weights):
+    """Whether input j of node nd may be F16: the weight of a convolution kiln runs as a matrix
+    multiply (one group, more than one input channel) or of a Gemm. Depthwise and one-channel
+    kernels are rearranged as floats at load, and biases and norm scales are added as floats."""
+    if j != 1:
+        return False
+    if nd["op"] == "Gemm":
+        return True
+    if nd["op"] == "Conv":
+        w = weights[nd["in"][1]]
+        return nd["attrs"].get("group", 1) == 1 and w.ndim == 4 and w.shape[1] > 1
+    return False
+
+
+def open_writer(path, arch, nets, f16=False):
+    """A GGUFWriter with the kgraph header keys; add the networks, then finish().
+    f16: the file will hold F16 weights, which kgraph version 1 readers would misread."""
     w = gguf.GGUFWriter(path, arch)
-    w.add_uint32("kgraph.version", VERSION)
+    w.add_uint32("kgraph.version", VERSION_F16 if f16 else VERSION)
     w.add_array("kgraph.nets", list(nets))
     return w
 
@@ -214,17 +235,18 @@ def main():
     ap.add_argument("--net", action="append", required=True, metavar="NAME=FILE.onnx", help="a network; repeat for more")
     ap.add_argument("--output", action="append", metavar="NAME=TENSOR", help="stop NAME at this ONNX tensor; repeat for several")
     ap.add_argument("--name", help="general.name")
+    ap.add_argument("--f16", action="store_true", help="matrix weights (plain convolutions, Gemm) in F16")
     a = ap.parse_args()
     nets = {k: v[-1] for k, v in pairs(a.net, "--net").items()}
     outs = pairs(a.output, "--output")
     for k in outs:
         if k not in nets:
             raise SystemExit(f"--output names {k}, which is not a --net")
-    w = open_writer(a.out, a.arch, nets)
+    w = open_writer(a.out, a.arch, nets, a.f16)
     if a.name:
         w.add_name(a.name)
     for k, p in nets.items():
-        convert_net(p, k, w, outs.get(k))
+        convert_net(p, k, w, outs.get(k), f16=a.f16)
     finish(w, a.out)
 
 

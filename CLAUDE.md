@@ -152,7 +152,8 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
 - **The `kiln_locate` box head comes in two versions.** Version 2 (`scripts/convert_locator.py`, F16) runs the
   hand-written ggml graph in `locator.cpp`. Version 3 (`scripts/locator_to_kgraph.py`, made from a version-2
   file) is the same network as a kgraph graph, run by `src/graph/graph.cpp`. It is within 0.0005 of version 2
-  on every box and was about 25% faster on the Ryzen (`docs/GRAPH_FORMAT.md` §8). `test_locate_kgraph`
+  on every box and was about 25% faster on the Ryzen (`docs/GRAPH_FORMAT.md` §8). Its matrix weights are F16 by
+  default (kgraph version 2, §9), the same 2.8 MB as version 2; `--f32` writes the old 5.5 MB file. `test_locate_kgraph`
   compares them when `models/locator-embeddinggemma-2-dualtap-v3.gguf` exists. `kiln_locate` turns a
   `min_score` of 0 or less into 0.25, so a test that wants every box passes a tiny positive value.
 - **ffigen on Linux needs clang's own headers.** With only `libclang-21` installed it stops at

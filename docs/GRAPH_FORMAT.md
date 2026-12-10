@@ -61,7 +61,7 @@ file can carry. Turn `kiln::ocr::Graph` into a general `kiln::graph::Graph` that
 ```
 GGUF header                      (unchanged)
 general.architecture = "ocria"   (or any model's own name; the backend that owns it decides)
-kgraph.version       = 1
+kgraph.version       = 1, or 2 when some weights are F16
 kgraph.nets          = ["det", "router", ...]          one file can hold several networks
 kgraph.<net>.graph   = JSON: inputs, outputs, nodes    (today's format, plus the fields below)
 <model-specific keys>  e.g. ocria.rec_latin.charset    (kept where they are)
@@ -130,7 +130,7 @@ Each step is one PR, and each keeps every existing test passing.
 | 2 (done) | `kgraph_convert.py` + `kgraph_check.py`, run in the `ML` conda env | OCRia-nano's six networks converted by the general script match ONNX Runtime within 1e-6 |
 | 3 (done) | `kgraph.*` keys read by the engine; old `ocria.*` files still load | an old and a new OCR file give identical results in the tests |
 | 4 (done) | Second user: the Dual-Tap box head, exported to ONNX and run through kgraph instead of `locator.cpp` | boxes equal to the hand-written path; its latency not worse (measure on the A17) |
-| 5 | Weight types: F16 for convolutions, as a converter option | difference from the F32 file written down per network; speed on the A17 |
+| 5 (done on Linux x86) | Weight types: F16 for convolutions, as a converter option (§9) | difference from the F32 file written down per network; speed on the A17 (not run yet) |
 | 6 | A third model chosen by need (a voice-activity detector for the voice loop is the obvious one). Check its ONNX op list against kgraph first. | its own reference check |
 
 **Not in this plan: a public `kiln_graph_run` in `kiln.h`.** Each model keeps its own API
@@ -166,7 +166,7 @@ Built on `feat/kgraph`:
 
 - `src/graph/graph.{h,cpp}`: the engine, moved from `src/backends/ocr/ocr_graph.*`, namespace
   `kiln::graph`. It reads `kgraph.<net>.graph` and falls back to `ocria.<net>.graph`. It refuses a
-  `kgraph.version` newer than its own (1), and an unknown op at load (`is_supported_op`).
+  `kgraph.version` newer than its own (1 then, 2 since step 5), and an unknown op at load (`is_supported_op`).
 - `scripts/kgraph_convert.py`: the general ONNX converter (`--arch`, `--net name=file.onnx`,
   `--output name=tensor`). It writes typed inputs, and outputs that name the ONNX tensor they
   equal. `scripts/convert_ocria.py` is now a thin wrapper that adds OCRia's own metadata.
@@ -233,9 +233,37 @@ Why v3 is faster has not been profiled. A likely reason is that `ggml_conv_2d` w
 kernel copies every activation into F16 first, while kgraph's im2col and matrix multiply stay in
 F32, and its GroupNorm is one pass. That's a guess.
 
-**The cost: file size.** The v3 file is 5.5 MB in F32, the v2 file 2.7 MB in F16. Step 5 (F16
-weights in kgraph) would bring it back. The faster speed above was measured with F32 weights.
+**The cost was file size.** The v3 file was 5.5 MB in F32, the v2 file 2.7 MB in F16. Step 5 (§9)
+brought it back to 2.8 MB: `locator_to_kgraph.py` now writes F16 by default.
 
 Not run: a phone (where memory bandwidth, not arithmetic, may decide), macOS, the GPU. Not done:
 retiring the version-2 path. Files made before this are version 2, and a published head
 should be republished as version 3 before the hand-written graph is removed.
+
+## 9. Step 5: F16 weights (2026-12-10, Linux x86, Ryzen 5 8500G)
+
+`kgraph_convert.py --f16` (and `locator_to_kgraph.py` by default) stores in F16 the weights that
+ggml multiplies as matrices: the weight of a `Gemm`, and of a convolution with one group and more
+than one input channel. Everything else stays F32: biases, GroupNorm scales, depthwise and
+one-channel kernels, which the engine reads as floats. A file with any F16 weight says
+`kgraph.version = 2`, so a kiln built before this refuses it instead of reading half-floats as
+floats. The engine (`kVersion = 2`) also copies into F32, at load, any F16 weight it finds in a
+place that is read as floats, so a file from another converter still works.
+
+| check | result |
+|---|---|
+| locator head file size | v2 (hand-written, F16) 2.77 MB; v3 F32 5.54 MB; v3 F16 **2.78 MB**. 1,377,920 of the 1,381,829 weights are F16 |
+| `kgraph_check.py` against ONNX Runtime, 3 queries on 9 x 9 and 5 queries on 27 x 10 | F32 file: 2.4e-6 and 7.3e-6; F16 file: 2.4e-6 and 7.3e-6 (values up to 6.7). The weights came from the F16 v2 file, so F16 loses nothing |
+| a test file with every weight F16, biases and norm scales too | loads (the engine converts those to F32) and stays within 3.1e-3 of ONNX Runtime, the cost of rounding the biases to F16 |
+| `kgraph-run`, 6 threads, median of 40 runs, two runs each | 9 x 9, 3 queries: 3.72 ms F32, 3.70 ms F16. 27 x 10, 5 queries: 18.3 to 18.5 ms F32, 18.2 to 18.6 ms F16 |
+| `kiln-cli --locate`, invoice.png, 3 queries, calls 2 to 6, the three files alternated twice | v2 5.5 to 6.4 ms; v3 F32 4.1 to 5.3 ms; v3 F16 4.1 to 5.1 ms |
+| `kiln-tests models` with the F16 file as `models/locator-embeddinggemma-2-dualtap-v3.gguf` | 703 passed, 0 failed |
+
+On this desktop F16 changes size, not speed: the head is small enough that arithmetic, not
+reading weights, decides. On a phone, where memory bandwidth is the limit for larger networks,
+that may differ; it has not been run. The OCR file stays F32 (version 1): its Latin recognizer
+rounds activations to 8 bits, and F16 would have to be checked against that first.
+
+`kiln_locator_info.head_bytes` used to count every byte twice (the loader's context also holds
+one tensor with all the weight bytes); it now sums the file's own tensor sizes, 2.64 MiB for both
+F16 files.

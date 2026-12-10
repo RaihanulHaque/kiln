@@ -25,7 +25,8 @@ namespace kiln::graph {
 // The kgraph version this engine reads ("kgraph.version" in the file). Raise it when a file
 // written for the new version would be misread by an older kiln, not for every new op: an
 // unknown op already fails at load (is_supported_op).
-constexpr uint32_t kVersion = 1;
+// 1: every weight F32. 2: the matrices of plain convolutions and Gemm may be F16.
+constexpr uint32_t kVersion = 2;
 
 // The ONNX op types (plus FakeQuant, made by the converter) that Graph builds in ggml.
 // scripts/kgraph_convert.py keeps the same list (SUPPORTED); change both together.

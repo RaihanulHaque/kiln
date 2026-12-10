@@ -116,6 +116,9 @@ def main():
     ap.add_argument("v2_gguf")
     ap.add_argument("out_gguf")
     ap.add_argument("--onnx", help="also keep the ONNX file here (for scripts/kgraph_check.py)")
+    ap.add_argument("--f32", action="store_true",
+                    help="every weight F32 (kgraph version 1). By default the convolution matrices stay F16, "
+                         "as in the version-2 file, which loses nothing and halves the file")
     a = ap.parse_args()
     t, meta = read_v2(a.v2_gguf)
     head = Head(t, int(meta["locator.vis_ch"])).eval()
@@ -124,12 +127,12 @@ def main():
         onnx_path = a.onnx or os.path.join(tmp, "head.onnx")
         with torch.no_grad():
             export(head, onnx_path, d_in)
-        w = kg.open_writer(a.out_gguf, "kiln-locator", ["head"])
+        w = kg.open_writer(a.out_gguf, "kiln-locator", ["head"], f16=not a.f32)
         w.add_name(str(meta.get("general.name", "Dual-Tap locator")))
         w.add_uint32("locator.version", 3)
         for k in ("locator.d_pre", "locator.d_post", "locator.vis_ch", "locator.hidden"):
             w.add_uint32(k, int(meta[k]))
-        kg.convert_net(onnx_path, "head", w)
+        kg.convert_net(onnx_path, "head", w, f16=not a.f32)
         kg.finish(w, a.out_gguf)
 
 

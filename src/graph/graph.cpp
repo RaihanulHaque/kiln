@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 namespace kiln::graph {
 
@@ -326,11 +327,38 @@ bool Graph::load(const gguf_context* g, ggml_context* weights, const std::string
         nodes_.push_back(std::move(n));
     }
 
+    // F16 weights (kgraph 2) go straight into ggml's matrix multiply: the weight of a Gemm, or of
+    // a convolution with one group and more than one input channel. Every other use reads the
+    // weight as floats (biases, norm scales, depthwise kernels), so such a weight gets an F32 copy.
+    std::vector<std::string> upcast;
+    {
+        std::set<std::string> float_use;
+        for (const Node& n : nodes_)
+            for (size_t j = 0; j < n.in.size(); ++j) {
+                if (n.in[j].rfind("w:", 0) != 0) continue;
+                const bool matrix = j == 1 && (n.op == "Gemm" || (n.op == "Conv" && n.group <= 1 &&
+                                    std::find(dw_kernels.begin(), dw_kernels.end(), n.in[j]) == dw_kernels.end()));
+                if (!matrix) float_use.insert(n.in[j]);
+            }
+        for (const auto& [k, t] : weights_) {
+            if (t->type == GGML_TYPE_F32) continue;
+            if (t->type != GGML_TYPE_F16) { err = name + ": tensor " + k + " is neither F32 nor F16"; return false; }
+            if (float_use.count(k)) upcast.push_back(k);
+        }
+    }
+
     size_t bytes = 1024;
     for (const auto& c : consts) bytes += c.second.second.size() * sizeof(float) + ggml_tensor_overhead();
-    for (const auto& k : dw_kernels) bytes += ggml_nbytes(weights_[k]) + ggml_tensor_overhead();
+    for (const auto& k : dw_kernels) bytes += ggml_nelements(weights_[k]) * sizeof(float) + ggml_tensor_overhead();
+    for (const auto& k : upcast) bytes += ggml_nelements(weights_[k]) * sizeof(float) + ggml_tensor_overhead();
     ggml_init_params ip = {bytes, nullptr, false};
     const_ctx_ = ggml_init(ip);
+    for (const auto& k : upcast) {
+        const ggml_tensor* w = weights_[k];
+        ggml_tensor* t = ggml_new_tensor(const_ctx_, GGML_TYPE_F32, GGML_MAX_DIMS, w->ne);
+        ggml_fp16_to_fp32_row((const ggml_fp16_t*)w->data, (float*)t->data, ggml_nelements(w));
+        weights_[k] = t;
+    }
     for (const auto& [nm, sv] : consts) {
         const auto& [shape, vals] = sv;
         const int r = (int)shape.size();

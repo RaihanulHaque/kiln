@@ -140,11 +140,14 @@ kiln_status LocatorHead::load(const char* path, int32_t expected_d_post, kiln_lo
         return fail(KILN_ERR_MODEL_LOAD, "locator GGUF is missing required DualTapV2 tensors");
     }
 
+    // the file's own tensor list: wctx also holds one tensor with all the weight bytes in it,
+    // which counted every byte twice
     int64_t n_params = 0;
     uint64_t bytes = 0;
-    for (ggml_tensor* t = ggml_get_first_tensor(wctx); t; t = ggml_get_next_tensor(wctx, t)) {
-        n_params += ggml_nelements(t);
-        bytes    += (uint64_t)ggml_nbytes(t);
+    for (int64_t i = 0; i < gguf_get_n_tensors(gctx); ++i) {
+        const ggml_tensor* t = ggml_get_tensor(wctx, gguf_get_tensor_name(gctx, i));
+        if (t) n_params += ggml_nelements(t);
+        bytes += (uint64_t)gguf_get_tensor_size(gctx, i);
     }
 
     gguf_free(gctx);
