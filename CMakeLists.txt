@@ -102,6 +102,8 @@ set(KILN_SOURCES
     src/backends/ocr/ocr_backend.cpp
     src/backends/ocr/ocr_graph.cpp
     src/backends/ocr/ocr_image.cpp
+    src/backends/zipformer/zipformer.cpp
+    src/backends/zipformer/zipformer_backend.cpp
 )
 
 if(KILN_BUILD_SHARED)
@@ -117,7 +119,7 @@ target_include_directories(kiln
 target_link_libraries(kiln PRIVATE llama-common mtmd llama whisper parakeet ggml)
 if(NOT MSVC)
     # miniaudio.h (compiled into the whisper.cpp backend for reading audio files) casts away const
-    set_source_files_properties(src/backends/whispercpp/whispercpp_backend.cpp PROPERTIES COMPILE_OPTIONS "-Wno-cast-qual")
+    set_source_files_properties(src/backends/whispercpp/whispercpp_backend.cpp src/backends/zipformer/zipformer_backend.cpp PROPERTIES COMPILE_OPTIONS "-Wno-cast-qual")
 endif()
 target_compile_definitions(kiln PRIVATE KILN_BUILD)
 if(ANDROID)
