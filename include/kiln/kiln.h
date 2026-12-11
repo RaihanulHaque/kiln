@@ -25,7 +25,7 @@ extern "C" {
 #endif
 
 #define KILN_VERSION_MAJOR 0
-#define KILN_VERSION_MINOR 7
+#define KILN_VERSION_MINOR 8
 #define KILN_VERSION_PATCH 0
 
 /* ------------------------------------------------------------------ */
@@ -245,7 +245,7 @@ KILN_API kiln_status kiln_generate(kiln_context* c,
                                    kiln_gen_stats* stats);
 
 /* Thread-safe. Stops the call running on this context (kiln_chat, kiln_generate, kiln_decide,
- * kiln_embed*, kiln_transcribe, kiln_speak, kiln_ocr), which returns KILN_ERR_CANCELLED. It counts from the
+ * kiln_embed*, kiln_transcribe, kiln_speak, kiln_ocr, kiln_locate), which returns KILN_ERR_CANCELLED. It counts from the
  * moment the call starts, prompt rendering included. With no call running it does nothing: it
  * never stops a later call. */
 KILN_API void kiln_cancel(kiln_context* c);
@@ -574,6 +574,73 @@ KILN_API kiln_status kiln_ocr(kiln_context* c, const kiln_media* image,
                               const kiln_ocr_options* opts,
                               kiln_ocr_cb cb, void* user,
                               kiln_ocr_stats* stats);
+
+/* ------------------------------------------------------------------ */
+/* Object localization (bounding boxes)                                */
+/* ------------------------------------------------------------------ */
+
+/* Open-vocabulary object localization on top of a multimodal embedding model
+ * (EmbeddingGemma 2) plus its projector (mmproj) and a small Dual-Tap box head
+ * GGUF (~2.6 MB, converted with scripts/convert_locator.py).
+ *
+ * Call kiln_model_load, kiln_model_load_projector, and kiln_model_load_locator
+ * once, then call kiln_locate on any image with one or more text queries (e.g.
+ * "a bottle", "a person"). The image is encoded once and scored against every
+ * query in a few milliseconds on CPU; query text vectors are cached on the context. */
+
+typedef struct kiln_locator_info {
+    int32_t  d_pre;               /* pre-LM vision feature dimension (e.g. 512) */
+    int32_t  d_post;              /* post-LM aligned embedding dimension (e.g. 768) */
+    int32_t  version;             /* head architecture version (2 = DualTapV2) */
+    int64_t  n_params;            /* parameter count of the box head */
+    uint64_t head_bytes;          /* resident weight memory of the box head */
+} kiln_locator_info;
+
+/* Loads a Dual-Tap box head GGUF for an embedding model. Call after kiln_model_load
+ * (and kiln_model_load_projector before calling kiln_locate); freed with the model.
+ * out may be NULL. Returns KILN_ERR_NOT_SUPPORTED on non-embedding models. */
+KILN_API kiln_status kiln_model_load_locator(kiln_model* m, const char* path,
+                                             kiln_locator_info* out);
+
+typedef struct kiln_locate_options {
+    float   min_score;            /* drop boxes below this confidence (0..1); <= 0 = 0.25 */
+    float   nms_iou;              /* non-maximum suppression IoU threshold (0..1); <= 0 = 0.45 */
+    int32_t max_boxes;            /* max boxes returned per query; <= 0 = 5 */
+} kiln_locate_options;
+
+KILN_API kiln_locate_options kiln_locate_options_default(void);
+
+typedef struct kiln_box {
+    int32_t query_index;          /* index into the caller's queries[] array */
+    float   x0, y0, x1, y1;       /* normalized box coordinates in 0..1 (left, top, right, bottom) */
+    float   score;                /* detection confidence in 0..1 */
+} kiln_box;
+
+typedef struct kiln_locate_stats {
+    int32_t image_width;
+    int32_t image_height;
+    int32_t grid_w;               /* patch grid width */
+    int32_t grid_h;               /* patch grid height */
+    int32_t media_tokens;         /* image tokens encoded */
+    int32_t boxes_found;          /* total detections passing min_score (before out_cap) */
+    double  encode_ms;            /* image vision + LM pass */
+    double  vision_ms;            /* of encode_ms, the image encoder (projector) alone; the rest is the LM pass */
+    double  head_ms;              /* Dual-Tap box head + NMS */
+    double  ms;                   /* total call time */
+} kiln_locate_stats;
+
+/* Locates each query in `image` (jpg, png, bmp, gif: path or bytes) and writes up to
+ * `out_cap` boxes sorted by descending score into `out_boxes`. `*n_boxes` receives the
+ * number of boxes written (may be NULL if stats->boxes_found is used). Blocking;
+ * kiln_cancel stops it. opts and stats may be NULL.
+ * Needs kiln_model_load_projector and kiln_model_load_locator first. */
+KILN_API kiln_status kiln_locate(kiln_context* c,
+                                 const kiln_media* image,
+                                 const char* const* queries, int32_t n_queries,
+                                 const kiln_locate_options* opts,
+                                 kiln_box* out_boxes, int32_t out_cap,
+                                 int32_t* n_boxes,
+                                 kiln_locate_stats* stats);
 
 /* ------------------------------------------------------------------ */
 /* Logging                                                             */

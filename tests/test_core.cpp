@@ -5,10 +5,12 @@
 #include "kiln/kiln.h"
 #include "../src/probe/fast_cores.h"      // header-only rules, tested with layouts of real chips
 #include "../src/backends/llamacpp/transcript_filter.h"   // header-only, tested with the pieces a speech model writes
+#include "../src/backends/llamacpp/locator_grid.h"        // header-only: the patch grid kiln_locate assumes
 #include "../src/core/internal.h"     // kiln::Model::prompt_tokens: the token ids a chat prompt becomes
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -50,6 +52,27 @@ static void test_probe() {
     CHECK(d.ram_total_bytes > 1000000000ull, "ram=%llu", (unsigned long long)d.ram_total_bytes);
     CHECK(d.cpu_big_cores > 0 && d.cpu_big_cores <= d.cpu_cores, "big=%d", d.cpu_big_cores);
     CHECK(strlen(d.abi) > 0, "");
+}
+
+// kiln_locate's patch grid, recovered from the token count. The expected grids are what
+// mtmd's dyn-size resize gives for gemma4v at 280 tokens (48 px cells). No model needed.
+static void test_locator_grid() {
+    SECTION("locator patch grid");
+    struct Case { int32_t w, h, nx, ny; };
+    const Case cases[] = {
+        {64, 64, 9, 9}, {1080, 1920, 12, 22}, {1920, 1080, 22, 12}, {4032, 3024, 19, 14},
+        {800, 200, 17, 5}, {300, 3000, 5, 52},
+        {40, 638, 3, 34},   // a plain difference of ratios picked 2 x 51 here
+    };
+    for (const Case& c : cases) {
+        int32_t nx = 0, ny = 0;
+        kiln::locator_grid(c.nx * c.ny, c.w, c.h, nx, ny);
+        CHECK(nx == c.nx && ny == c.ny, "%dx%d image, %d tokens: got %dx%d, want %dx%d",
+              c.w, c.h, c.nx * c.ny, nx, ny, c.nx, c.ny);
+    }
+    int32_t nx = 0, ny = 0;
+    kiln::locator_grid(0, 100, 100, nx, ny);
+    CHECK(nx == 1 && ny == 1, "no tokens: got %dx%d", nx, ny);
 }
 
 // The core-selection rules, fed the layouts real chips report. No device needed.
@@ -1382,6 +1405,170 @@ static void test_ocr(const std::string& path, const std::string& chat_model, con
     }
 }
 
+static void test_locate(const std::string& path, const std::string& mmproj, const std::string& locator,
+                        const std::string& chat_model, const std::string& media) {
+    SECTION("EmbeddingGemma 2 Dual-Tap object localization (kiln_locate)");
+    if (!exists(path) || !exists(mmproj) || !exists(locator)) {
+        fprintf(stderr, "  SKIP (missing model, projector, or locator GGUF)\n");
+        return;
+    }
+    const std::string red = media + "/red_circle.png", blue = media + "/blue_square.png";
+    if (!exists(red) || !exists(blue)) { fprintf(stderr, "  SKIP (missing test images)\n"); return; }
+
+    kiln_model* m = nullptr;
+    kiln_model_params mp = kiln_model_params_default();
+    CHECK(kiln_model_load(path.c_str(), &mp, &m) == KILN_OK, "%s", kiln_last_error());
+    if (!m) return;
+    kiln_context* c = nullptr;
+    CHECK(kiln_context_create(m, nullptr, &c) == KILN_OK, "%s", kiln_last_error());
+    if (!c) { kiln_model_free(m); return; }
+
+    kiln_media rimg = {red.c_str(), nullptr, 0};
+    kiln_media bimg = {blue.c_str(), nullptr, 0};
+    const char* qs[3] = {"a red circle", "a blue square", "a bus"};
+    kiln_box boxes[16];
+    int32_t nb = 0;
+    kiln_locate_stats st{};
+
+    // before locator and projector are loaded
+    CHECK(kiln_locate(c, &rimg, qs, 3, nullptr, boxes, 16, &nb, &st) == KILN_ERR_NOT_SUPPORTED,
+          "locate before locator/projector loaded");
+
+    kiln_locator_info li{};
+    CHECK(kiln_model_load_locator(m, locator.c_str(), &li) == KILN_OK, "%s", kiln_last_error());
+    CHECK(li.version == 2 && li.d_pre == 512 && li.d_post == 768 && li.n_params > 1000000,
+          "locator info: v%d pre=%d post=%d params=%lld", li.version, li.d_pre, li.d_post, (long long)li.n_params);
+    // loading twice fails
+    CHECK(kiln_model_load_locator(m, locator.c_str(), nullptr) == KILN_ERR_INVALID_ARG, "double locator load");
+    // still needs projector
+    CHECK(kiln_locate(c, &rimg, qs, 3, nullptr, boxes, 16, &nb, &st) == KILN_ERR_NOT_SUPPORTED,
+          "locate before projector loaded");
+
+    kiln_projector_info pi{};
+    CHECK(kiln_model_load_projector(m, mmproj.c_str(), nullptr, &pi) == KILN_OK, "%s", kiln_last_error());
+
+    // locate red circle (file path)
+    CHECK(kiln_locate(c, &rimg, qs, 3, nullptr, boxes, 16, &nb, &st) == KILN_OK, "%s", kiln_last_error());
+    CHECK(nb == 1 && boxes[0].query_index == 0 && boxes[0].score > 0.25f,
+          "red_circle: nb=%d q=%d sc=%.3f", nb, nb > 0 ? boxes[0].query_index : -1, nb > 0 ? boxes[0].score : 0.f);
+    CHECK(boxes[0].x0 >= 0.f && boxes[0].x1 > boxes[0].x0 && boxes[0].x1 <= 1.f &&
+          boxes[0].y0 >= 0.f && boxes[0].y1 > boxes[0].y0 && boxes[0].y1 <= 1.f,
+          "red_circle box bounds: [%.3f, %.3f, %.3f, %.3f]", boxes[0].x0, boxes[0].y0, boxes[0].x1, boxes[0].y1);
+    CHECK(st.image_width == 448 && st.image_height == 448 && st.grid_w == 9 && st.grid_h == 9 && st.media_tokens == 81,
+          "stats: %dx%d grid %dx%d tok=%d", st.image_width, st.image_height, st.grid_w, st.grid_h, st.media_tokens);
+    CHECK(st.encode_ms > 0 && st.head_ms > 0 && st.ms >= st.encode_ms,
+          "ms: enc=%.0f head=%.1f all=%.0f", st.encode_ms, st.head_ms, st.ms);
+    CHECK(st.vision_ms > 0 && st.vision_ms < st.encode_ms,
+          "vision part of encode: vision=%.0f enc=%.0f", st.vision_ms, st.encode_ms);
+    fprintf(stderr, "  red_circle: q=%d score=%.3f [%.2f,%.2f,%.2f,%.2f] in %.0f ms (head %.1f ms)\n",
+            boxes[0].query_index, boxes[0].score, boxes[0].x0, boxes[0].y0, boxes[0].x1, boxes[0].y1, st.ms, st.head_ms);
+
+    // locate blue square (reuses cached query vectors)
+    CHECK(kiln_locate(c, &bimg, qs, 3, nullptr, boxes, 16, &nb, &st) == KILN_OK, "%s", kiln_last_error());
+    CHECK(nb == 1 && boxes[0].query_index == 1 && boxes[0].score > 0.25f,
+          "blue_square: nb=%d q=%d sc=%.3f", nb, nb > 0 ? boxes[0].query_index : -1, nb > 0 ? boxes[0].score : 0.f);
+
+    // in-memory image bytes produce the same box as file path
+    {
+        std::ifstream f(red, std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        kiln_media mem = {nullptr, bytes.data(), bytes.size()};
+        kiln_box mboxes[16];
+        int32_t mnb = 0;
+        CHECK(kiln_locate(c, &mem, qs, 3, nullptr, mboxes, 16, &mnb, nullptr) == KILN_OK && mnb == 1 && mboxes[0].query_index == 0,
+              "in-memory locate: mnb=%d", mnb);
+    }
+
+    // kiln_embed still works on the same context after kiln_locate (separate locate_ctx_)
+    {
+        float emb[768];
+        CHECK(kiln_embed(c, "a bottle on a desk", nullptr, emb, 768, nullptr) == KILN_OK,
+              "kiln_embed after kiln_locate: %s", kiln_last_error());
+    }
+
+    // bad arguments
+    kiln_media empty = {nullptr, nullptr, 0};
+    CHECK(kiln_locate(nullptr, &rimg, qs, 3, nullptr, boxes, 16, &nb, nullptr) == KILN_ERR_INVALID_ARG, "null ctx");
+    CHECK(kiln_locate(c, &empty, qs, 3, nullptr, boxes, 16, &nb, nullptr) == KILN_ERR_INVALID_ARG, "empty media");
+    CHECK(kiln_locate(c, &rimg, qs, 0, nullptr, boxes, 16, &nb, nullptr) == KILN_ERR_INVALID_ARG, "zero queries");
+
+    kiln_context_free(c);
+    kiln_model_free(m);
+
+    // unsupported on a chat model
+    if (exists(chat_model)) {
+        kiln_model* cm = nullptr;
+        if (kiln_model_load(chat_model.c_str(), nullptr, &cm) == KILN_OK) {
+            CHECK(kiln_model_load_locator(cm, locator.c_str(), nullptr) == KILN_ERR_NOT_SUPPORTED,
+                  "locator on a chat model");
+            kiln_model_free(cm);
+        }
+    }
+}
+
+// The box head as a kgraph graph (locator.version 3, scripts/locator_to_kgraph.py) against the
+// hand-written one (version 2) it was made from: two models, the same image and queries, every
+// box of every patch (no score floor, no NMS). Version 2 runs its convolutions with F16 kernels
+// on F16 copies of the activations, version 3 in F32, so they agree closely, not exactly.
+static void test_locate_kgraph(const std::string& path, const std::string& mmproj, const std::string& v2,
+                               const std::string& v3, const std::string& media) {
+    SECTION("kiln_locate: kgraph head (v3) against the hand-written head (v2)");
+    const std::string red = media + "/red_circle.png", inv = media + "/invoice.png";
+    if (!exists(path) || !exists(mmproj) || !exists(v2) || !exists(v3) || !exists(red) || !exists(inv)) {
+        fprintf(stderr, "  SKIP (missing model, projector, a head (scripts/locator_to_kgraph.py makes v3) or test images)\n");
+        return;
+    }
+    kiln_model* m[2] = {nullptr, nullptr};
+    kiln_context* c[2] = {nullptr, nullptr};
+    kiln_locator_info li[2]{};
+    const std::string* heads[2] = {&v2, &v3};
+    for (int i = 0; i < 2; ++i) {
+        CHECK(kiln_model_load(path.c_str(), nullptr, &m[i]) == KILN_OK, "%s", kiln_last_error());
+        if (!m[i]) break;
+        CHECK(kiln_context_create(m[i], nullptr, &c[i]) == KILN_OK, "%s", kiln_last_error());
+        CHECK(kiln_model_load_locator(m[i], heads[i]->c_str(), &li[i]) == KILN_OK, "%s", kiln_last_error());
+        CHECK(kiln_model_load_projector(m[i], mmproj.c_str(), nullptr, nullptr) == KILN_OK, "%s", kiln_last_error());
+    }
+    if (c[0] && c[1]) {
+        CHECK(li[0].version == 2 && li[1].version == 3 && li[1].d_pre == li[0].d_pre && li[1].d_post == li[0].d_post,
+              "versions %d / %d", li[0].version, li[1].version);
+        const char* qs[3] = {"a red circle", "text", "a bus"};
+        kiln_locate_options o = kiln_locate_options_default();
+        o.min_score = 1e-9f; o.nms_iou = 2.f; o.max_boxes = 100000;   // every patch's box (0 would mean the default 0.25)
+        for (const std::string* img : {&red, &inv}) {
+            kiln_media md = {img->c_str(), nullptr, 0};
+            static kiln_box b[2][4096];
+            int32_t nb[2] = {0, 0};
+            for (int i = 0; i < 2; ++i)
+                CHECK(kiln_locate(c[i], &md, qs, 3, &o, b[i], 4096, &nb[i], nullptr) == KILN_OK, "%s", kiln_last_error());
+            CHECK(nb[0] == nb[1] && nb[0] > 0, "box counts %d / %d", nb[0], nb[1]);
+            // each v2 box against the nearest v3 box of the same query (both lists are sorted by
+            // score, so near-ties can swap places; matching by value does not care)
+            float worst = 0.f, worst_score = 0.f;
+            for (int32_t i = 0; i < nb[0]; ++i) {
+                float best = 1e9f, best_s = 0.f;
+                for (int32_t k = 0; k < nb[1]; ++k) {
+                    if (b[1][k].query_index != b[0][i].query_index) continue;
+                    const float d = std::max({std::fabs(b[0][i].x0 - b[1][k].x0), std::fabs(b[0][i].y0 - b[1][k].y0),
+                                              std::fabs(b[0][i].x1 - b[1][k].x1), std::fabs(b[0][i].y1 - b[1][k].y1),
+                                              std::fabs(b[0][i].score - b[1][k].score)});
+                    if (d < best) { best = d; best_s = std::fabs(b[0][i].score - b[1][k].score); }
+                }
+                worst = std::max(worst, best);
+                worst_score = std::max(worst_score, best_s);
+            }
+            const bool same_top = nb[0] > 0 && b[0][0].query_index == b[1][0].query_index;
+            CHECK(worst < 0.01f && same_top, "%s: worst box difference %.5f (score %.5f), top query %d / %d",
+                  img->c_str(), worst, worst_score, b[0][0].query_index, b[1][0].query_index);
+            fprintf(stderr, "  %s: %d boxes, largest difference %.5f (score %.5f)\n", img->c_str(), nb[0], worst, worst_score);
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (c[i]) kiln_context_free(c[i]);
+        if (m[i]) kiln_model_free(m[i]);
+    }
+}
+
 static void test_zipformer(const std::string& path, const std::string& media) {
     SECTION("Zipformer2 streaming ASR (ggml)");
     if (!exists(path)) { fprintf(stderr, "  SKIP (missing %s)\n", path.c_str()); return; }
@@ -1428,13 +1615,11 @@ static void test_zipformer(const std::string& path, const std::string& media) {
     CHECK(same(text2, "please add two cups of flour and one egg to the bowl", "please add 2 cups of flour and 1 egg to the bowl"), "got '%s'", text2.c_str());
     CHECK(run(clip, nullptr) == text, "determinism");
 
-    // In-memory bytes match file path
     std::vector<uint8_t> bytes;
     { std::ifstream f(train, std::ios::binary); bytes.assign(std::istreambuf_iterator<char>(f), {}); }
     kiln_media mem = {nullptr, bytes.data(), bytes.size()};
     CHECK(run(mem, nullptr) == text, "memory vs file");
 
-    // Unsupported chat / bad audio
     kiln_chat_message msg = {"user", "hi"};
     CHECK(kiln_chat(c, &msg, 1, nullptr, nullptr, nullptr, nullptr, nullptr) == KILN_ERR_NOT_SUPPORTED, "chat refused");
     const uint8_t junk[16] = {1, 2, 3, 4};
@@ -1450,6 +1635,7 @@ int main(int argc, char** argv) {
     kiln_set_log_level(KILN_LOG_ERROR);
     test_probe();
     test_core_selection();
+    test_locator_grid();
     test_transcript_filter();
     test_bad_loads(dir);
     //                                                       label           thinking
@@ -1478,6 +1664,10 @@ int main(int argc, char** argv) {
     test_zipformer(dir + "/voxnexus-asr-en-24m-q8_0.gguf", media);
     test_speak(dir + "/pocket-tts-en.gguf", dir + "/mmproj-pocket-tts-en.gguf", dir + "/ggml-parakeet-tdt-0.6b-v3-q8_0.bin", media);
     test_ocr(dir + "/ocria-nano-1.gguf", dir + "/LiquidAI_LFM2.5-350M_Q4_K_M.gguf", media);
+    test_locate(dir + "/embeddinggemma-2-UD-Q4_K_XL.gguf", dir + "/mmproj-embeddinggemma-2-Q8_0.gguf",
+                dir + "/locator-embeddinggemma-2-dualtap-v2-f16.gguf", dir + "/LiquidAI_LFM2.5-350M_Q4_K_M.gguf", media);
+    test_locate_kgraph(dir + "/embeddinggemma-2-UD-Q4_K_XL.gguf", dir + "/mmproj-embeddinggemma-2-Q8_0.gguf",
+                       dir + "/locator-embeddinggemma-2-dualtap-v2-f16.gguf", dir + "/locator-embeddinggemma-2-dualtap-v3.gguf", media);
     fprintf(stderr, "\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -23,15 +23,23 @@ src/backends/llamacpp/
     media.h                         the projector (llama.cpp's mtmd): load it, decode image / audio files, AffinityScope;
                                     shared by embedding models and speech models
     transcript_filter.h             speech models: removes the "language English<asr_text>" header from the streamed text
+    locator.h / locator.cpp         kiln_locate: the Dual-Tap box head (a GGUF with architecture "kiln-locator") as a
+                                    ggml graph, then per-query NMS; the image pass itself is in llamacpp_backend.cpp
+    locator_grid.h                  the patch grid (columns x rows) of an encoded image, recovered from its token count
 src/backends/whispercpp/
     whispercpp_backend.cpp          Whisper and Parakeet through whisper.cpp's two libraries: sniff the file, load, decode
                                     the audio (its own static miniaudio), stream the segments, timings
 src/backends/ocr/                   OCRia-nano-1 text recognition on ggml (no llama.cpp): a GGUF with architecture "ocria"
     ocr_backend.cpp                 Backend / Model / Context, and the page pipeline: detect boxes, route, read, filter
-    ocr_graph.cpp                   runs one converted ONNX graph (detector, router or a recognizer) as a ggml graph
     ocr_image.cpp                   resize, grey, perspective crop, components, rotated rectangles, to OpenCV's definitions
-scripts/convert_ocria.py            OCRia-nano-1's ONNX files -> one GGUF: weights, each graph as JSON, charsets
-tools/kiln-cli/main.cpp             command-line harness; --chat, --think, --think-budget, --ask (decision models, and embedding models; with --media a decision about an image), --embed / --query / --mmproj / --media (embedding models), --transcribe (speech models), --speak / --voice (text to speech), --ocr / --boxes / --quads (OCR)
+src/graph/graph.cpp                 kgraph: runs one network converted from ONNX as a ggml graph (the OCR networks today; docs/GRAPH_FORMAT.md)
+scripts/kgraph_convert.py           ONNX networks -> one GGUF: weights, each graph as JSON under kgraph.<net>.graph
+scripts/kgraph_check.py             a kgraph GGUF against ONNX Runtime, every output (needs kgraph-run)
+scripts/convert_ocria.py            OCRia-nano-1's ONNX files -> one GGUF, through kgraph_convert.py, plus charsets and thresholds
+scripts/convert_locator.py          a trained Dual-Tap V2 checkpoint -> the box head GGUF (F16, about 2.7 MB)
+scripts/locator_to_kgraph.py        a version-2 box head GGUF -> PyTorch -> ONNX -> a kgraph GGUF (locator.version 3)
+tools/kgraph-run/main.cpp           one network of a kgraph GGUF on inputs from a file; for kgraph_check.py
+tools/kiln-cli/main.cpp             command-line harness; --chat, --think, --think-budget, --ask (decision models, and embedding models; with --media a decision about an image), --embed / --query / --mmproj / --media (embedding models), --transcribe (speech models), --speak / --voice (text to speech), --ocr / --boxes / --quads (OCR), --locator / --locate / --min-score (object boxes)
 tools/kiln-bench/main.cpp           resource sampler + repeated-run benchmark for chat, decision, embedding and speech models
 tools/barrier-lab/main.cpp          standalone experiment (not in the CMake build): split work + ggml-style barrier
 tests/test_core.cpp                 the C test suite (host and device)
@@ -294,7 +302,7 @@ constants.
    dropped; each line goes to `kiln_ocr_cb` with its box, quad, confidence and script, in reading
    order (reversed on an upside-down page).
 
-`ocr_graph.cpp` turns each graph's JSON (op, inputs, outputs, attributes) into ggml calls. Image
+`src/graph/graph.cpp` turns each graph's JSON (op, inputs, outputs, attributes) into ggml calls. Image
 tensors are kept **channels-first** (ggml ne = C, W, H, N): a 1x1 convolution is then one
 `ggml_mul_mat` over every pixel, and a depthwise one takes `conv_2d_dw_direct`'s SIMD path, with
 its kernel rearranged once at load (the plain layout's depthwise loop was four times slower). A
@@ -408,7 +416,7 @@ calling thread; the Dart layer turns that into an async stream.
 | add an API call | `kiln.h`, `kiln.cpp`, then the backend; re-run ffigen; add to `kiln.dart` |
 | change thread/pin policy | `probe.cpp` (which cores are "fast") and `create_context` in the backend |
 | support a new engine | implement `Backend/Model/Context` from `internal.h` (`whispercpp_backend.cpp` is the small example), register in `registry.cpp` |
-| run another small ONNX model on ggml | add its ops to `ocr_graph.cpp` and to `SUPPORTED` in `scripts/convert_ocria.py`; compare every output with ONNX Runtime |
+| run another small ONNX model on ggml | `scripts/kgraph_convert.py`; a missing op goes into `src/graph/graph.cpp` (and `is_supported_op`) and `SUPPORTED` in the script; then `scripts/kgraph_check.py` against ONNX Runtime |
 | change how thinking is detected | `LlamaModel` constructor (empirical on/off render) |
 | change the thinking budget behaviour | the end of the sampling loop, `LlamaContext::sample_loop` |
 | support a speech model that writes another header | `transcript_filter.h`, and a case in `test_transcript_filter` with the pieces it writes |

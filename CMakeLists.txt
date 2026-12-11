@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(kiln VERSION 0.7.0 LANGUAGES C CXX)
+project(kiln VERSION 0.8.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -98,9 +98,10 @@ set(KILN_SOURCES
     src/core/kiln.cpp
     src/probe/probe.cpp
     src/backends/llamacpp/llamacpp_backend.cpp
+    src/backends/llamacpp/locator.cpp
     src/backends/whispercpp/whispercpp_backend.cpp
     src/backends/ocr/ocr_backend.cpp
-    src/backends/ocr/ocr_graph.cpp
+    src/graph/graph.cpp
     src/backends/ocr/ocr_image.cpp
     src/backends/zipformer/zipformer.cpp
     src/backends/zipformer/zipformer_backend.cpp
@@ -140,6 +141,10 @@ if(KILN_BUILD_CLI)
     add_executable(kiln-bench tools/kiln-bench/main.cpp)
     target_link_libraries(kiln-cli PRIVATE kiln)
     target_link_libraries(kiln-bench PRIVATE kiln)
+    # kgraph-run: one network of a kgraph GGUF on one input (scripts/kgraph_check.py compares it with ONNX Runtime)
+    add_executable(kgraph-run tools/kgraph-run/main.cpp src/graph/graph.cpp)
+    target_include_directories(kgraph-run PRIVATE third_party/llama.cpp/ggml/include third_party/llama.cpp/vendor)
+    target_link_libraries(kgraph-run PRIVATE ggml)
     if(ANDROID)
         # let the binaries find libkiln.so next to themselves when pushed via adb
         set_target_properties(kiln-cli kiln-bench PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")

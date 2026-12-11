@@ -28,7 +28,8 @@ not yet on iOS or through Rust). v0.7.0 (not released yet) lets embedding models
 EmbeddingGemma 2 answer `kiln_decide`, adds `kiln_decide_media` for decisions about photos and
 audio, and starts one thread per physical core on Linux machines with hyperthreading (run on
 Linux x86, with decision speeds and the Flutter EmbeddingGemma tests on the A17; not on macOS,
-the Pixel 8 or iOS). The rest was run on 2026-10-12 and 2026-10-13 on the phones, the MacBook, the Linux
+the Pixel 8 or iOS). v0.8.0 (not released yet) adds `kiln_locate`: boxes around the objects a
+query names in a photo, from EmbeddingGemma 2 and a small box head (run on Linux x86 only, from C). The rest was run on 2026-10-12 and 2026-10-13 on the phones, the MacBook, the Linux
 desktop and a Linux container. The iPhone row is still from
 v0.1.0, and the chat benchmarks were not repeated since v0.1.0:
 

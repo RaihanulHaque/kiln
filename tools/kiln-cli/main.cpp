@@ -39,6 +39,9 @@ static void usage() {
         "OCR models:\n"
         "       kiln-cli -m ocria-nano-1.gguf --ocr page.jpg [--ocr page2.png]... [--long-side 1600] [--boxes]\n"
         "  --ocr    an image (jpg, png, bmp, gif) whose text to read; prints one line of text per line found\n"
+        "       kiln-cli -m embedding.gguf --mmproj projector.gguf --locator head.gguf --locate photo.jpg --query \"a bottle,a person\" [--min-score 0.25]\n"
+        "  --locator Dual-Tap box head GGUF (scripts/convert_locator.py)\n"
+        "  --locate  an image in which to locate the comma-separated --query objects\n"
         "  --boxes  also print each line's box, confidence and script; --quads also its four corners\n"
         "  --language    the language spoken, when known; without it the model works it out\n");
 }
@@ -82,6 +85,9 @@ int main(int argc, char** argv) {
     std::vector<std::string> ocr_images;
     int ocr_long_side = 0;
     bool ocr_boxes = false, ocr_quads = false;
+    std::string locator_path;
+    std::vector<std::string> locate_images;
+    float min_score = 0.25f;
     std::string voice, wav_out = "out.wav";
     bool max_tokens_set = false;
     int image_tokens = 0;
@@ -117,6 +123,9 @@ int main(int argc, char** argv) {
         else if (a == "--long-side") ocr_long_side = atoi(next());
         else if (a == "--boxes") ocr_boxes = true;
         else if (a == "--quads") ocr_boxes = ocr_quads = true;
+        else if (a == "--locator") locator_path = next();
+        else if (a == "--locate") locate_images.push_back(next());
+        else if (a == "--min-score") min_score = (float)atof(next());
         else if (a == "--voice") voice = next();
         else if (a == "--wav") wav_out = next();
         else if (a == "--image-tokens") image_tokens = atoi(next());
@@ -161,6 +170,55 @@ int main(int argc, char** argv) {
         pp.image_max_tokens = image_tokens;
         if (kiln_model_load_projector(m, mmproj.c_str(), &pp, &pi) != KILN_OK) { fprintf(stderr, "projector failed: %s\n", kiln_last_error()); return quit(1); }
         fprintf(stderr, "projector: images=%s audio=%s\n", pi.supports_images ? "yes" : "no", pi.supports_audio ? "yes" : "no");
+    }
+
+    if (!locator_path.empty()) {
+        kiln_locator_info li;
+        if (kiln_model_load_locator(m, locator_path.c_str(), &li) != KILN_OK) {
+            fprintf(stderr, "locator failed: %s\n", kiln_last_error());
+            return quit(1);
+        }
+        fprintf(stderr, "locator:  v%d, d_pre=%d, d_post=%d, %.2f MB\n",
+                li.version, li.d_pre, li.d_post, li.head_bytes / (1024.0 * 1024.0));
+    }
+
+    if (!locate_images.empty()) {
+        if (embed_query.empty()) { fprintf(stderr, "--locate needs --query \"a bottle,a person\"\n"); return quit(1); }
+        std::vector<std::string> q_strs;
+        size_t pos = 0;
+        while (pos < embed_query.size()) {
+            size_t comma = embed_query.find(',', pos);
+            std::string part = embed_query.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            size_t s0 = part.find_first_not_of(" \t");
+            size_t s1 = part.find_last_not_of(" \t");
+            if (s0 != std::string::npos) q_strs.push_back(part.substr(s0, s1 - s0 + 1));
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        std::vector<const char*> q_ptrs;
+        for (const auto& qs : q_strs) q_ptrs.push_back(qs.c_str());
+
+        kiln_locate_options lo = kiln_locate_options_default();
+        lo.min_score = min_score;
+        int failed = 0;
+        for (const std::string& f : locate_images) {
+            kiln_media img = {f.c_str(), nullptr, 0};
+            kiln_box boxes[64];
+            int32_t nb = 0;
+            kiln_locate_stats ls{};
+            const kiln_status s = kiln_locate(c, &img, q_ptrs.data(), (int32_t)q_ptrs.size(), &lo, boxes, 64, &nb, &ls);
+            if (s != KILN_OK) { fprintf(stderr, "locate failed: %s\n", kiln_last_error()); ++failed; continue; }
+            printf("%s (%dx%d, grid %dx%d, %d tok):\n", f.c_str(), ls.image_width, ls.image_height, ls.grid_w, ls.grid_h, ls.media_tokens);
+            for (int32_t i = 0; i < nb; ++i) {
+                const kiln_box& b = boxes[i];
+                printf("  %-18s score=%.3f  norm=[%.3f, %.3f, %.3f, %.3f]  px=[%.0f, %.0f, %.0f, %.0f]\n",
+                       q_strs[b.query_index].c_str(), b.score, b.x0, b.y0, b.x1, b.y1,
+                       b.x0 * ls.image_width, b.y0 * ls.image_height, b.x1 * ls.image_width, b.y1 * ls.image_height);
+            }
+            fprintf(stderr, "          %d box(es) in %.0f ms | encode %.0f ms (vision %.0f, LM %.0f), head %.1f ms\n",
+                    ls.boxes_found, ls.ms, ls.encode_ms, ls.vision_ms, ls.encode_ms - ls.vision_ms, ls.head_ms);
+        }
+        return quit(failed ? 1 : 0);
     }
 
     if (!ocr_images.empty()) {

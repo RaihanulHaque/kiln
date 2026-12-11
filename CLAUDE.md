@@ -28,7 +28,7 @@ CLI and benchmark tools, and a Flutter plugin. Targets are Android, iOS and desk
 git submodule update --init --recursive      # CMake also does this if the submodule is empty
 cmake --preset host && cmake --build --preset host -j
 scripts/fetch_models.sh --media --speech --ocr   # test GGUFs into models/ (~1.7 GB, plus 0.9 GB of image / audio encoders, 1.9 GB for the speech models, 16 MB for OCR)
-./build/host/kiln-tests models               # 656 checks at 0.7.0 (35 of them OCR); without --media the image / audio tests are skipped
+./build/host/kiln-tests models               # 685 checks at 0.8.0 (35 of them OCR); without --media the image / audio tests are skipped
 ./build/host/kiln-cli -m models/<file>.gguf --chat
 ```
 
@@ -137,7 +137,9 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
 - **OCR (`kiln_ocr`) is OCRia-nano-1, run by kiln's own small ggml engine** (`src/backends/ocr/`), not
   llama.cpp: a detector, a router and four recognizers converted from ONNX by `scripts/convert_ocria.py`
   into one GGUF with architecture `ocria`, which only the OCR backend accepts (it is registered first).
-  `ocr_graph.cpp` builds each graph's ggml calls from the JSON in the file; the page steps around them
+  The ONNX conversion is the general `scripts/kgraph_convert.py` and the graph engine is `src/graph/graph.cpp`
+  (kgraph, `docs/GRAPH_FORMAT.md`); files made before it keep the graphs under `ocria.<net>.graph` and still load.
+  `graph.cpp` builds each graph's ggml calls from the JSON in the file; the page steps around them
   are a port of LiteParse's `ocria` engine and keep its constants. The reference is ONNX Runtime on the
   same input tensor (every graph within 1e-6) and, for whole lines, OpenCV crops at the quad
   `kiln-cli --quads` prints. The Latin recognizer is 8-bit: its FakeQuant must divide by the scale and
@@ -147,6 +149,13 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   graph node at a time with `ggml_graph_view` (ggml-impl.h) before guessing where the time goes:
   on 2026-11-25 the 8-bit rounding as five ggml ops was two thirds of the Latin recognizer. The license of the weights is not open; kiln ships none.
   The A17 test run is described in `docs/devices/galaxy-a17-5g.md`.
+- **The `kiln_locate` box head comes in two versions.** Version 2 (`scripts/convert_locator.py`, F16) runs the
+  hand-written ggml graph in `locator.cpp`. Version 3 (`scripts/locator_to_kgraph.py`, made from a version-2
+  file) is the same network as a kgraph graph, run by `src/graph/graph.cpp`. It is within 0.0005 of version 2
+  on every box and was about 25% faster on the Ryzen (`docs/GRAPH_FORMAT.md` §8). Its matrix weights are F16 by
+  default (kgraph version 2, §9), the same 2.8 MB as version 2; `--f32` writes the old 5.5 MB file. `test_locate_kgraph`
+  compares them when `models/locator-embeddinggemma-2-dualtap-v3.gguf` exists. `kiln_locate` turns a
+  `min_score` of 0 or less into 0.25, so a test that wants every box passes a tiny positive value.
 - **ffigen on Linux needs clang's own headers.** With only `libclang-21` installed it stops at
   `stddef.h`; pass `--compiler-opts "-I$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/19/include"`.
   A failed run writes an empty bindings file: check `git diff --stat` before committing.
@@ -162,7 +171,7 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   NDK folders also hold a static libc that crashes a dynamic program. Windows stops with a message.
 - **The Kotlin binding (`android/`) is written by hand.** A `kiln.h` change needs the C call in
   `kiln_jni.cpp`, the `external fun` in `Native.kt` and the Kotlin type; the host test
-  `probeVersionAndDefaults` compares the Kotlin defaults with kiln's and the version with "0.6.0"
+  `probeVersionAndDefaults` compares the Kotlin defaults with kiln's and the version with "0.8.0"
   (bump it with the rest). Strings cross JNI as UTF-8 byte arrays, never `jstring` (modified UTF-8
   breaks emoji). Each callback piece is a local reference and must be deleted at once: Android
   allows only a few hundred.
@@ -210,7 +219,14 @@ Android: `cmake --preset android-arm64`, then `scripts/android-test.sh`. iOS: `s
   reproduces the table (KL divergence from F16 on the host, kiln-bench on the phone).
 - `third_party/llama.cpp` has its own `CLAUDE.md`/`AGENTS.md`; those are for that project, not this one.
 
-## Not yet verified (as of 0.7.0)
+## Not yet verified (as of 0.8.0)
+
+0.8.0 (`kiln_locate`, object boxes from EmbeddingGemma 2 and a Dual-Tap box head): `kiln-tests models`
+gives 685 passed on Linux x86 on 2026-12-03, with `cargo test` and the Kotlin host tests. Still open:
+a phone, macOS, iOS; `kiln_locate` in the Flutter, Kotlin, Rust and React Native APIs (only the
+generated bindings have it); a box-accuracy reference for the head (the tests check synthetic shapes).
+
+## Earlier (0.7.0)
 
 0.7.0 (decisions with an embedding model, `kiln_decide_media`): `kiln-tests models` gives 647
 passed on Linux x86 on 2026-11-29, with `cargo test`, the Kotlin host tests (Gradle, JDK 17) and

@@ -95,7 +95,7 @@ them. Neither is fast or slow by itself. Speed comes from the engine that reads 
   a scale). The converter turns those weights back into floats, which gives exactly the values
   ONNX Runtime computes with. The 8-bit rounding of the *activations* (the numbers flowing
   between layers) is part of how the model was trained, so it is kept as a FakeQuant step.
-- `src/backends/ocr/ocr_graph.cpp` reads the JSON at load time and, for each input size, builds
+- `src/graph/graph.cpp` reads the JSON at load time and, for each input size, builds
   the matching ggml graph (ggml's word for "a list of operations to run").
 
 Why not just ship ONNX Runtime? It would add a second engine of several megabytes to every app,
@@ -172,7 +172,7 @@ reads every number from memory and writes it back. Moving the numbers cost far m
 arithmetic did.
 
 **The change.** *Kernel fusion* (also called operator fusion) means doing several operations in
-one pass over memory. kiln adds one custom ggml operation (`epilogue_rows` in `ocr_graph.cpp`)
+one pass over memory. kiln adds one custom ggml operation (`epilogue_rows` in `src/graph/graph.cpp`)
 that, for each number, adds the bias, applies ReLU and does the 8-bit rounding, then writes it
 once. The graph loader decides which nodes to fuse: a bias, ReLU or FakeQuant is folded into the
 convolution before it when nothing else reads the value in between.

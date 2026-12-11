@@ -10,4 +10,4 @@ keywords = ["llm", "llama", "whisper", "inference", "on-device"]
 categories = ["api-bindings", "science"]
 
 [dependencies]
-kiln-sys = { path = "../kiln-sys", version = "0.7.0" }
+kiln-sys = { path = "../kiln-sys", version = "0.8.0" }
