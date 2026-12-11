@@ -39,7 +39,7 @@ class ModelsTest {
     fun probeVersionAndDefaults() {
         val d = Kiln.probeDevice()
         assertTrue("$d", d.cpuCores > 0 && d.cpuBigCores > 0 && d.ramTotalBytes > 0)
-        assertEquals("0.7.0", Kiln.version)
+        assertEquals("0.8.0", Kiln.version)
         // the Kotlin defaults are kiln's defaults
         val n = Native.defaults()
         val s = Sampling()
