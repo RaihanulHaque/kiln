@@ -2,9 +2,10 @@
 
 ## 0.8.0 (unreleased)
 
-Where it was run: Linux x86 (Ryzen 5 8500G) only, on 2026-12-03: `kiln-tests models` gives 685
-passed, `cargo test` and the Kotlin host tests through Gradle (14) pass. Not run on a phone,
-macOS or iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Native APIs
+Where it was run: `kiln-tests models` gives 734 passed on macOS (M4 Pro) and the Galaxy A17 5G on
+2026-12-12. On Linux x86 (Ryzen 5 8500G) it was last run on 2026-12-10, before Zipformer2 was
+added (703 passed); `cargo test` and the Kotlin host tests through Gradle (14) passed there on
+2026-12-03. Not run on iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Native APIs
 (the generated Flutter and Rust bindings have the C functions).
 
 - **Open-vocabulary object localization (`kiln_locate`, `kiln_model_load_locator`).**
@@ -34,6 +35,12 @@ macOS or iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Nat
   (10000 training steps): AP50 47.3 with a 1.18 s encoder against 49.8 and 2.48 s; at about 0.45 s,
   38.8 (8 layers, 140 tokens) against 29.1 (16 layers, 70 tokens). The files are on Hugging Face
   (`ryuma007/embeddinggemma-2-vision-distilled-GGUF`), not in the repo.
+- **Streaming Zipformer2 speech models** (`kiln_transcribe`, `src/backends/zipformer/`), converted from
+  sherpa-onnx style ONNX files by `scripts/convert_zipformer2.py`. Run on macOS (M4 Pro) and the Galaxy A17 5G.
+  - The first layers' convolutions run as ggml matrix multiplies instead of plain loops: 10 s of
+    audio takes about 0.27 s instead of 1.26 s (VoxNexus 24M Q8_0, M4 Pro, 4 threads, CPU), and 1.0 s instead of 4.7 to 5.9 s on the A17.
+  - `kiln_cancel` stops a call during silence too. It was looked at only when a word came out, so
+    a silent clip ran to its end.
 
 ## 0.7.0 (unreleased)
 

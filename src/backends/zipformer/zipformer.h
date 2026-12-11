@@ -109,9 +109,11 @@ public:
     StreamingState make_state() const;
 
     // Transcribe 16 kHz mono float PCM in [-1, 1]. Calls on_piece(utf8) as pieces arrive;
-    // return false from on_piece to cancel early.
+    // return false from on_piece to cancel early. should_stop() is asked before every chunk
+    // (about 0.3 s of audio); returning true ends the call. Either way transcribe returns false.
     bool transcribe(const float* pcm, size_t n_samples, int n_threads,
                     const std::function<bool(const char*)>& on_piece,
+                    const std::function<bool()>& should_stop = nullptr,
                     int* out_tokens = nullptr) const;
 
 private:

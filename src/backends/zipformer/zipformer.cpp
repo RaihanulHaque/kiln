@@ -55,7 +55,9 @@ void fft_radix2(std::vector<float>& re, std::vector<float>& im) {
     }
 }
 
-void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>& out, int& n_frames) {
+// False when should_stop() ended it early (asked once per second of audio).
+bool compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>& out, int& n_frames,
+                         const std::function<bool()>& should_stop) {
     constexpr int sr = 16000;
     constexpr int frame_len = 400;   // 25 ms
     constexpr int frame_shift = 160; // 10 ms
@@ -71,7 +73,7 @@ void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>&
     if (n_frames <= 0) {
         out.clear();
         n_frames = 0;
-        return;
+        return true;
     }
 
     // Povey window: pow(0.5 - 0.5*cos(2*pi*i/(N-1)), 0.85)
@@ -115,6 +117,7 @@ void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>&
     };
 
     for (int f = 0; f < n_frames; ++f) {
+        if (f % 100 == 0 && should_stop && should_stop()) return false;
         int64_t start = (int64_t)f * frame_shift + frame_shift / 2 - frame_len / 2;
         float mean = 0.0f;
         for (int i = 0; i < frame_len; ++i) {
@@ -145,6 +148,7 @@ void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>&
             dst[m] = std::log(std::max(e, 1.1920929e-7f));
         }
     }
+    return true;
 }
 
 // ============================================================================
@@ -180,10 +184,9 @@ void bias_norm_inplace(float* x, int T, int D, const float* bias, float log_scal
 }
 
 // Compute Y[T, out_dim] = X[T, in_dim] @ W^T + bias using ggml_mul_mat (native SIMD for Q4_0/Q8_0/F16/F32).
-void linear_ggml(const ggml_tensor* W, const ggml_tensor* bias,
+// W may have more than two dimensions (a convolution kernel): it is read as [out_dim, in_dim].
+void matmul_ggml(const ggml_tensor* W, int64_t in_dim, int64_t out_dim, const ggml_tensor* bias,
                  const float* X, int T, std::vector<float>& Y, int n_threads) {
-    const int64_t in_dim = W->ne[0];
-    const int64_t out_dim = W->ne[1];
     Y.resize((size_t)T * out_dim);
 
     // Reusable thread-local scratch buffer (avoids per-matmul heap allocations)
@@ -196,7 +199,9 @@ void linear_ggml(const ggml_tensor* W, const ggml_tensor* bias,
     ggml_tensor* tx = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, in_dim, T);
     std::memcpy(tx->data, X, (size_t)T * in_dim * sizeof(float));
 
-    ggml_tensor* ty = ggml_mul_mat(ctx, const_cast<ggml_tensor*>(W), tx);
+    ggml_tensor* tw = const_cast<ggml_tensor*>(W);
+    if (W->ne[0] != in_dim || W->ne[1] != out_dim) tw = ggml_reshape_2d(ctx, tw, in_dim, out_dim);
+    ggml_tensor* ty = ggml_mul_mat(ctx, tw, tx);
     ggml_cgraph* gf = ggml_new_graph(ctx);
     ggml_build_forward_expand(gf, ty);
     const int use_threads = ((int64_t)T * in_dim * out_dim >= 500000) ? std::max(1, n_threads) : 1;
@@ -214,43 +219,72 @@ void linear_ggml(const ggml_tensor* W, const ggml_tensor* bias,
     }
 }
 
-// General 2D convolution: input [C_in, H, W], weight [C_out, C_in/groups, kH, kW], output [C_out, H_out, W_out]
-void conv2d_f32(const float* in, int C_in, int H, int W,
-                const float* weight, const float* bias,
-                int C_out, int kH, int kW, int strideH, int strideW,
-                int padH, int padW, int groups,
-                std::vector<float>& out, int& H_out, int& W_out) {
+void linear_ggml(const ggml_tensor* W, const ggml_tensor* bias,
+                 const float* X, int T, std::vector<float>& Y, int n_threads) {
+    matmul_ggml(W, W->ne[0], W->ne[1], bias, X, T, Y, n_threads);
+}
+
+// 2D convolution (one group): input [C_in, H, W], weight [C_out, C_in, kH, kW], output [C_out, H_out, W_out].
+// Each output position's input patch becomes one row of C_in * kH * kW floats, so the whole
+// convolution is one matrix multiply, which ggml runs with SIMD and threads.
+void conv2d_ggml(const float* in, int C_in, int H, int W,
+                 const ggml_tensor* weight, const ggml_tensor* bias,
+                 int C_out, int kH, int kW, int strideH, int strideW, int padH, int padW,
+                 std::vector<float>& out, int& H_out, int& W_out, int n_threads) {
     H_out = (H + 2 * padH - kH) / strideH + 1;
     W_out = (W + 2 * padW - kW) / strideW + 1;
-    out.assign((size_t)C_out * H_out * W_out, 0.0f);
-    const int c_in_g = C_in / groups;
-    const int c_out_g = C_out / groups;
+    const int P = H_out * W_out;
+    const int K = C_in * kH * kW;
 
-    for (int g = 0; g < groups; ++g) {
-        for (int oc = 0; oc < c_out_g; ++oc) {
-            const int co = g * c_out_g + oc;
-            const float bval = bias ? bias[co] : 0.0f;
-            float* o_plane = out.data() + (size_t)co * H_out * W_out;
-            for (int oh = 0; oh < H_out; ++oh) {
-                for (int ow = 0; ow < W_out; ++ow) {
-                    float acc = bval;
-                    const int ih0 = oh * strideH - padH;
-                    const int iw0 = ow * strideW - padW;
-                    for (int ic = 0; ic < c_in_g; ++ic) {
-                        const int ci = g * c_in_g + ic;
-                        const float* i_plane = in + (size_t)ci * H * W;
-                        const float* w_k = weight + (((size_t)co * c_in_g + ic) * kH * kW);
-                        for (int kh = 0; kh < kH; ++kh) {
-                            const int ih = ih0 + kh;
-                            if (ih < 0 || ih >= H) continue;
-                            for (int kw = 0; kw < kW; ++kw) {
-                                const int iw = iw0 + kw;
-                                if (iw < 0 || iw >= W) continue;
-                                acc += i_plane[ih * W + iw] * w_k[kh * kW + kw];
-                            }
-                        }
+    std::vector<float> patches((size_t)P * K, 0.0f);      // positions outside the input stay 0
+    for (int ci = 0; ci < C_in; ++ci) {
+        const float* plane = in + (size_t)ci * H * W;
+        for (int kh = 0; kh < kH; ++kh) {
+            for (int kw = 0; kw < kW; ++kw) {
+                float* dst = patches.data() + ((size_t)ci * kH + kh) * kW + kw;
+                for (int oh = 0; oh < H_out; ++oh) {
+                    const int ih = oh * strideH - padH + kh;
+                    if (ih < 0 || ih >= H) continue;
+                    for (int ow = 0; ow < W_out; ++ow) {
+                        const int iw = ow * strideW - padW + kw;
+                        if (iw < 0 || iw >= W) continue;
+                        dst[((size_t)oh * W_out + ow) * K] = plane[(size_t)ih * W + iw];
                     }
-                    o_plane[oh * W_out + ow] = acc;
+                }
+            }
+        }
+    }
+
+    std::vector<float> y;                                 // [P, C_out]
+    matmul_ggml(weight, K, C_out, bias, patches.data(), P, y, n_threads);
+    out.resize((size_t)C_out * P);
+    for (int p = 0; p < P; ++p)
+        for (int co = 0; co < C_out; ++co) out[(size_t)co * P + p] = y[(size_t)p * C_out + co];
+}
+
+// Depthwise 2D convolution, stride 1: input [C, H, W], weight [C, 1, kH, kW], output [C, H_out, W_out].
+// The innermost loop runs along an output row, so the compiler can vectorise it.
+void conv2d_depthwise(const float* in, int C, int H, int W, const float* weight, const float* bias,
+                      int kH, int kW, int padH, int padW,
+                      std::vector<float>& out, int& H_out, int& W_out) {
+    H_out = H + 2 * padH - kH + 1;
+    W_out = W + 2 * padW - kW + 1;
+    out.resize((size_t)C * H_out * W_out);
+    for (int c = 0; c < C; ++c) {
+        const float* plane = in + (size_t)c * H * W;
+        const float* w = weight + (size_t)c * kH * kW;
+        for (int oh = 0; oh < H_out; ++oh) {
+            float* o = out.data() + ((size_t)c * H_out + oh) * W_out;
+            std::fill(o, o + W_out, bias[c]);
+            for (int kh = 0; kh < kH; ++kh) {
+                const int ih = oh - padH + kh;
+                if (ih < 0 || ih >= H) continue;
+                const float* row = plane + (size_t)ih * W;
+                for (int kw = 0; kw < kW; ++kw) {
+                    const int shift = kw - padW;          // input column = output column + shift
+                    const int lo = std::max(0, -shift), hi = std::min(W_out, W - shift);
+                    const float wv = w[kh * kW + kw];
+                    for (int ow = lo; ow < hi; ++ow) o[ow] += row[ow + shift] * wv;
                 }
             }
         }
@@ -753,16 +787,16 @@ void Model::run_encoder_chunk(const float* fbank_chunk, int T_in, StreamingState
     // 1. Conv2dSubsampling: input [1, T_in, 80]
     std::vector<float> c0, c4, c7;
     int h0, w0, h4, w4, h7, w7;
-    conv2d_f32(fbank_chunk, 1, T_in, 80, (const float*)embed_conv0_w_->data, (const float*)embed_conv0_b_->data,
-               8, 3, 3, 1, 1, 0, 1, 1, c0, h0, w0);
+    conv2d_ggml(fbank_chunk, 1, T_in, 80, embed_conv0_w_, embed_conv0_b_,
+               8, 3, 3, 1, 1, 0, 1, c0, h0, w0, n_threads);
     for (float& v : c0) v = swoosh_r(v);
 
-    conv2d_f32(c0.data(), 8, h0, w0, (const float*)embed_conv4_w_->data, (const float*)embed_conv4_b_->data,
-               32, 3, 3, 2, 2, 0, 0, 1, c4, h4, w4);
+    conv2d_ggml(c0.data(), 8, h0, w0, embed_conv4_w_, embed_conv4_b_,
+               32, 3, 3, 2, 2, 0, 0, c4, h4, w4, n_threads);
     for (float& v : c4) v = swoosh_r(v);
 
-    conv2d_f32(c4.data(), 32, h4, w4, (const float*)embed_conv7_w_->data, (const float*)embed_conv7_b_->data,
-               128, 3, 3, 1, 2, 0, 0, 1, c7, h7, w7);
+    conv2d_ggml(c4.data(), 32, h4, w4, embed_conv7_w_, embed_conv7_b_,
+               128, 3, 3, 1, 2, 0, 0, c7, h7, w7, n_threads);
     for (float& v : c7) v = swoosh_r(v);
 
     // Concat embed_states [128, 3, 19] + c7 [128, h7, 19] -> [128, 3+h7, 19]
@@ -779,13 +813,13 @@ void Model::run_encoder_chunk(const float* fbank_chunk, int T_in, StreamingState
     // ConvNeXt block
     std::vector<float> cn_dw, cn_pw1, cn_pw2;
     int hd, wd, hp1, wp1, hp2, wp2;
-    conv2d_f32(cat.data(), 128, H_cat, w7, (const float*)embed_cn_dw_w_->data, (const float*)embed_cn_dw_b_->data,
-               128, 7, 7, 1, 1, 0, 3, 128, cn_dw, hd, wd);
-    conv2d_f32(cn_dw.data(), 128, hd, wd, (const float*)embed_cn_pw1_w_->data, (const float*)embed_cn_pw1_b_->data,
-               384, 1, 1, 1, 1, 0, 0, 1, cn_pw1, hp1, wp1);
+    conv2d_depthwise(cat.data(), 128, H_cat, w7, (const float*)embed_cn_dw_w_->data, (const float*)embed_cn_dw_b_->data,
+               7, 7, 0, 3, cn_dw, hd, wd);
+    conv2d_ggml(cn_dw.data(), 128, hd, wd, embed_cn_pw1_w_, embed_cn_pw1_b_,
+               384, 1, 1, 1, 1, 0, 0, cn_pw1, hp1, wp1, n_threads);
     for (float& v : cn_pw1) v = swoosh_l(v);
-    conv2d_f32(cn_pw1.data(), 384, hp1, wp1, (const float*)embed_cn_pw2_w_->data, (const float*)embed_cn_pw2_b_->data,
-               128, 1, 1, 1, 1, 0, 0, 1, cn_pw2, hp2, wp2);
+    conv2d_ggml(cn_pw1.data(), 384, hp1, wp1, embed_cn_pw2_w_, embed_cn_pw2_b_,
+               128, 1, 1, 1, 1, 0, 0, cn_pw2, hp2, wp2, n_threads);
 
     // Residual add c7[:, 0:T_sub, :] + cn_pw2 and transpose [128, T_sub, 19] -> [T_sub, 128*19]
     std::vector<float> flat((size_t)T_sub * 128 * w7);
@@ -982,6 +1016,7 @@ int32_t Model::run_joiner(const float* enc_frame, const float* dec_out, int n_th
 
 bool Model::transcribe(const float* pcm, size_t n_samples, int n_threads,
                        const std::function<bool(const char*)>& on_piece,
+                       const std::function<bool()>& should_stop,
                        int* out_tokens) const {
     if (n_samples == 0) {
         if (out_tokens) *out_tokens = 0;
@@ -997,7 +1032,10 @@ bool Model::transcribe(const float* pcm, size_t n_samples, int n_threads,
 
     std::vector<float> fbank;
     int n_frames = 0;
-    compute_kaldi_fbank(padded.data(), padded.size(), fbank, n_frames);
+    if (!compute_kaldi_fbank(padded.data(), padded.size(), fbank, n_frames, should_stop)) {
+        if (out_tokens) *out_tokens = 0;
+        return false;
+    }
     if (n_frames < hp_.chunk_input_frames) {
         if (out_tokens) *out_tokens = 0;
         return true;
@@ -1012,6 +1050,11 @@ bool Model::transcribe(const float* pcm, size_t n_samples, int n_threads,
     const int J = hp_.joiner_dim;
 
     for (int offset = 0; offset + T_in <= n_frames; offset += step) {
+        // asked here too, not only in on_piece: silence produces no pieces
+        if (should_stop && should_stop()) {
+            if (out_tokens) *out_tokens = emitted;
+            return false;
+        }
         std::vector<float> enc_out;
         int T_out = 0;
         run_encoder_chunk(fbank.data() + (size_t)offset * 80, T_in, st, enc_out, T_out, n_threads);

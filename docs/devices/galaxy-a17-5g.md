@@ -118,3 +118,16 @@ What the table shows:
 takes 5.8 to 7.2 s, almost all of it in the image encoder. The projector adds 564 MB.
 A picture decision on this phone is something to run in the background, not while the user waits.
 
+## Zipformer2 speech to text (0.8.0, branch `fix/zipformer-speed-cancel`, 2026-12-12)
+
+`kiln-tests models`: 734 passed, 0 failed. VoxNexus 24M Q8_0 (28 MB) on 10 s of silence, the
+build before the convolution change and the one after, run old, new, new, old:
+
+| threads | before | after |
+|---|---|---|
+| 1 | 4.84 s, 4.79 s | 1.23 s, 1.22 s |
+| 2 (the default) | 4.69 s, 5.88 s | 1.02 s, 1.05 s |
+
+The 3.1 s test clip takes 0.52 s, against 0.65 s for Parakeet (669 MB) and 9.1 s for Whisper base
+in the same test run (one call each). `kiln_cancel` sent 200 ms into silence returns after 0.23 to
+0.30 s; before the change the call ran to its end. Three clips gave the same text before and after with the Q8_0 file.

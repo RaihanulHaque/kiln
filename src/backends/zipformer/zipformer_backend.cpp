@@ -185,7 +185,7 @@ kiln_status ZipformerContext::transcribe(const kiln::RenderedPrompt&, const kiln
             return false;
         }
         return true;
-    }, &tokens);
+    }, [&] { return cancelled(); }, &tokens);
 
     st.audio_seconds = audio_sec;
     st.audio_tokens = (int32_t)std::lround(audio_sec * 25.0);
