@@ -1569,6 +1569,67 @@ static void test_locate_kgraph(const std::string& path, const std::string& mmpro
     }
 }
 
+static void test_zipformer(const std::string& path, const std::string& media) {
+    SECTION("Zipformer2 streaming ASR (ggml)");
+    if (!exists(path)) { fprintf(stderr, "  SKIP (missing %s)\n", path.c_str()); return; }
+    if (!exists(media + "/speech_train.wav")) { fprintf(stderr, "  SKIP (missing %s/speech_train.wav)\n", media.c_str()); return; }
+    kiln_model* m = nullptr;
+    kiln_model_params mp = kiln_model_params_default();
+    CHECK(kiln_model_load(path.c_str(), &mp, &m) == KILN_OK, "%s", kiln_last_error());
+    if (!m) return;
+    kiln_model_info mi;
+    CHECK(kiln_model_get_info(m, &mi) == KILN_OK && mi.is_speech_model && !mi.is_decision_model && !mi.is_embedding_model, "info flags");
+    CHECK(strcmp(mi.arch, "zipformer2") == 0 && strcmp(mi.backend_name, "zipformer/cpu") == 0 && mi.model_bytes > 1000000 && mi.n_vocab >= 500,
+          "arch=%s backend=%s bytes=%llu vocab=%d", mi.arch, mi.backend_name, (unsigned long long)mi.model_bytes, mi.n_vocab);
+    fprintf(stderr, "  arch=%s quant=%s backend=%s vocab=%d\n", mi.arch, mi.quant, mi.backend_name, mi.n_vocab);
+    kiln_projector_info pi;
+    CHECK(kiln_model_load_projector(m, (media + "/invoice.png").c_str(), nullptr, &pi) == KILN_ERR_NOT_SUPPORTED, "projector refused");
+
+    kiln_context* c = nullptr;
+    CHECK(kiln_context_create(m, nullptr, &c) == KILN_OK, "%s", kiln_last_error());
+    if (!c) { kiln_model_free(m); return; }
+
+    auto run = [&](const kiln_media& item, kiln_transcribe_stats* st, kiln_status expect = KILN_OK) {
+        Capture cap;
+        const kiln_status s = kiln_transcribe(c, &item, nullptr, Capture::cb, &cap, st);
+        CHECK(s == expect, "status %d: %s", (int)s, kiln_last_error());
+        CHECK(cap.reasoning.empty(), "transcript went to reasoning channel");
+        return cap.answer;
+    };
+    auto same = [](const std::string& got, const char* words, const char* digits) {
+        const std::string w = words_only(got);
+        return w == words || w == digits;
+    };
+
+    const std::string train = media + "/speech_train.wav", recipe = media + "/speech_recipe.wav";
+    kiln_media clip = {train.c_str(), nullptr, 0}, clip2 = {recipe.c_str(), nullptr, 0};
+    kiln_transcribe_stats st;
+    const std::string text = run(clip, &st);
+    CHECK(same(text, "the train to london leaves at nine in the morning", "the train to london leaves at 9 in the morning"), "got '%s'", text.c_str());
+    CHECK(!text.empty() && text[0] != ' ', "leading space in '%s'", text.c_str());
+    CHECK(st.audio_seconds > 3.0 && st.audio_seconds < 3.3, "audio_seconds=%.2f", st.audio_seconds);
+    CHECK(st.generated_tokens > 5 && st.ms > 0 && st.stopped_by_eos && !st.stopped_by_user, "stats tok=%d ms=%.0f", st.generated_tokens, st.ms);
+    fprintf(stderr, "  %.1f s of audio in %.0f ms (%d tok): '%s'\n", st.audio_seconds, st.ms, st.generated_tokens, text.c_str());
+
+    const std::string text2 = run(clip2, nullptr);
+    CHECK(same(text2, "please add two cups of flour and one egg to the bowl", "please add 2 cups of flour and 1 egg to the bowl"), "got '%s'", text2.c_str());
+    CHECK(run(clip, nullptr) == text, "determinism");
+
+    std::vector<uint8_t> bytes;
+    { std::ifstream f(train, std::ios::binary); bytes.assign(std::istreambuf_iterator<char>(f), {}); }
+    kiln_media mem = {nullptr, bytes.data(), bytes.size()};
+    CHECK(run(mem, nullptr) == text, "memory vs file");
+
+    kiln_chat_message msg = {"user", "hi"};
+    CHECK(kiln_chat(c, &msg, 1, nullptr, nullptr, nullptr, nullptr, nullptr) == KILN_ERR_NOT_SUPPORTED, "chat refused");
+    const uint8_t junk[16] = {1, 2, 3, 4};
+    kiln_media bad = {nullptr, junk, sizeof junk};
+    CHECK(kiln_transcribe(c, &bad, nullptr, nullptr, nullptr, nullptr) == KILN_ERR_INVALID_ARG, "junk audio refused");
+
+    kiln_context_free(c);
+    kiln_model_free(m);
+}
+
 int main(int argc, char** argv) {
     std::string dir = argc > 1 ? argv[1] : "models";
     kiln_set_log_level(KILN_LOG_ERROR);
@@ -1600,6 +1661,7 @@ int main(int argc, char** argv) {
     test_transcribe(dir + "/Qwen3-ASR-0.6B-Q8_0.gguf", dir + "/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", media);
     test_speech_builtin(dir + "/ggml-base-q5_1.bin", "Whisper base q5_1 (speech to text, whisper.cpp)", "whisper", "English", media);
     test_speech_builtin(dir + "/ggml-parakeet-tdt-0.6b-v3-q8_0.bin", "Parakeet TDT 0.6B v3 q8_0 (speech to text, whisper.cpp)", "parakeet", "", media);
+    test_zipformer(dir + "/voxnexus-asr-en-24m-q8_0.gguf", media);
     test_speak(dir + "/pocket-tts-en.gguf", dir + "/mmproj-pocket-tts-en.gguf", dir + "/ggml-parakeet-tdt-0.6b-v3-q8_0.bin", media);
     test_ocr(dir + "/ocria-nano-1.gguf", dir + "/LiquidAI_LFM2.5-350M_Q4_K_M.gguf", media);
     test_locate(dir + "/embeddinggemma-2-UD-Q4_K_XL.gguf", dir + "/mmproj-embeddinggemma-2-Q8_0.gguf",
