@@ -1620,6 +1620,29 @@ static void test_zipformer(const std::string& path, const std::string& media) {
     kiln_media mem = {nullptr, bytes.data(), bytes.size()};
     CHECK(run(mem, nullptr) == text, "memory vs file");
 
+    // cancel during silence: no piece ever reaches the callback, so the engine must ask by itself.
+    // Cancels are sent for the whole call, so the test does not depend on the machine's speed.
+    {
+        const uint32_t n = 60 * 16000 * 2;       // one minute, 16-bit mono
+        std::vector<uint8_t> wav(44 + n, 0);
+        auto u32 = [&](size_t o, uint32_t v) { memcpy(&wav[o], &v, 4); };
+        auto u16 = [&](size_t o, uint16_t v) { memcpy(&wav[o], &v, 2); };
+        memcpy(&wav[0], "RIFF", 4); u32(4, 36 + n); memcpy(&wav[8], "WAVEfmt ", 8); u32(16, 16);
+        u16(20, 1); u16(22, 1); u32(24, 16000); u32(28, 32000); u16(32, 2); u16(34, 16);
+        memcpy(&wav[36], "data", 4); u32(40, n);
+        kiln_media silence = {nullptr, wav.data(), wav.size()};
+        kiln_transcribe_stats full{}, cut{};
+        CHECK(run(silence, &full).empty(), "words in silence");
+        std::atomic<bool> running{true};
+        std::thread spam([&] { while (running.load()) { kiln_cancel(c); std::this_thread::sleep_for(std::chrono::milliseconds(1)); } });
+        run(silence, &cut, KILN_ERR_CANCELLED);
+        running = false;
+        spam.join();
+        CHECK(cut.ms < full.ms / 2, "cancelled after %.0f ms, the whole call takes %.0f", cut.ms, full.ms);
+        fprintf(stderr, "  60 s of silence: %.0f ms, cancelled: %.0f ms\n", full.ms, cut.ms);
+        CHECK(run(clip, nullptr) == text, "the call after a cancel");
+    }
+
     kiln_chat_message msg = {"user", "hi"};
     CHECK(kiln_chat(c, &msg, 1, nullptr, nullptr, nullptr, nullptr, nullptr) == KILN_ERR_NOT_SUPPORTED, "chat refused");
     const uint8_t junk[16] = {1, 2, 3, 4};

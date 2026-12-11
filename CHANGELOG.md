@@ -34,6 +34,12 @@ macOS or iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Nat
   (10000 training steps): AP50 47.3 with a 1.18 s encoder against 49.8 and 2.48 s; at about 0.45 s,
   38.8 (8 layers, 140 tokens) against 29.1 (16 layers, 70 tokens). The files are on Hugging Face
   (`ryuma007/embeddinggemma-2-vision-distilled-GGUF`), not in the repo.
+- **Streaming Zipformer2 speech models** (`kiln_transcribe`, `src/backends/zipformer/`), converted from
+  sherpa-onnx style ONNX files by `scripts/convert_zipformer2.py`. Run on macOS (M4 Pro) only.
+  - The first layers' convolutions run as ggml matrix multiplies instead of plain loops: 10 s of
+    audio takes about 0.27 s instead of 1.26 s (VoxNexus 24M Q8_0, 4 threads, CPU).
+  - `kiln_cancel` stops a call during silence too. It was looked at only when a word came out, so
+    a silent clip ran to its end.
 
 ## 0.7.0 (unreleased)
 
