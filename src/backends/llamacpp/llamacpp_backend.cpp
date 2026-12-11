@@ -282,7 +282,10 @@ public:
                     }
                     continue;
                 }
-                if (mtmd_encode_chunk(mctx, chunk) != 0) {
+                const auto t_vis = clock_t_::now();
+                const int enc_rc = mtmd_encode_chunk(mctx, chunk);
+                st.vision_ms += ms_since(t_vis);
+                if (enc_rc != 0) {
                     llama_batch_ext_free(batch);
                     mtmd_input_chunks_free(chunks);
                     return kiln::set_error(KILN_ERR_BACKEND, "mtmd_encode_chunk failed");

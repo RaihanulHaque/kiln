@@ -19,6 +19,21 @@ macOS or iOS; `kiln_locate` is not yet in the Flutter, Kotlin, Rust or React Nat
   - The patch grid is recovered from the token count (`locator_grid.h`, unit-tested): mtmd
     reports it only for M-RoPE projectors.
   - CLI support via `kiln-cli --locator <head.gguf> --locate <image> --query "a bottle,a person"`.
+  - `kiln_locate_stats.vision_ms`: the image encoder's share of `encode_ms`. On the Ryzen, a
+    4032 x 3024 photo: 2.35 s of 2.65 s at 280 tokens, 0.87 of 1.09 s at 140, 0.36 of 0.54 s at 70.
+- `scripts/strip_projector.py` keeps one encoder of a projector that has two. EmbeddingGemma 2's
+  becomes 217 MB instead of 555 MB with the vision encoder only (tensors copied, same boxes);
+  `kiln-cli --locate` peaks at 774 MB instead of 1094 MB.
+  `--type q4_0` / `q5_0` requantizes the kept encoder: 144 / 162 MB.
+- `experiments/locate/`: box quality on 300 COCO val2017 photos (`RESULTS.md`). AP50 49.8 at 280
+  image tokens, 41.4 at 140, 29.1 at 70; the Q4_0 and Q5_0 vision encoders within 0.8 of Q8_0 at
+  each count. Ryzen only. The box head was trained on COCO train2017; these photos are val2017.
+- Distilled vision encoders for EmbeddingGemma 2 (`experiments/locate/modal_distill_vision.py`,
+  `scripts/prune_projector.py`): 6- and 8-layer students of the 16-layer encoder, run by kiln with
+  no code change (the projector file has fewer layers). On the 300 COCO photos, 8 layers at 280 tokens
+  (10000 training steps): AP50 47.3 with a 1.18 s encoder against 49.8 and 2.48 s; at about 0.45 s,
+  38.8 (8 layers, 140 tokens) against 29.1 (16 layers, 70 tokens). The files are on Hugging Face
+  (`ryuma007/embeddinggemma-2-vision-distilled-GGUF`), not in the repo.
 
 ## 0.7.0 (unreleased)
 

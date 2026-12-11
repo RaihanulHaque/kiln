@@ -1879,6 +1879,10 @@ final class kiln_locate_stats extends ffi.Struct {
   @ffi.Double()
   external double encode_ms;
 
+  /// of encode_ms, the image encoder (projector) alone; the rest is the LM pass
+  @ffi.Double()
+  external double vision_ms;
+
   /// Dual-Tap box head + NMS
   @ffi.Double()
   external double head_ms;

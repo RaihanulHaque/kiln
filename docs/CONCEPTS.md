@@ -397,8 +397,30 @@ number of patches and the photo's shape (`locator_grid.h`). Example: 266 patches
 the photo.
 
 The words are embedded once and kept on the context, so asking about the same objects in the
-next photo costs only the photo. Almost all the time is the photo's encoder pass, as for an
-image embedding; the box head itself is a few milliseconds. This was run on Linux x86 only.
+next photo costs only the photo. Almost all the time is the photo's encoder pass; the box head
+itself is a few milliseconds. On the Ryzen, for a 4032 x 3024 photo
+(`kiln_locate_stats.vision_ms` is the encoder's part):
+
+| image tokens | grid | image encoder | language model | box head |
+|---:|---|---:|---:|---:|
+| 280 (default) | 19 x 14 | 2.35 s | 0.30 s | 9 ms |
+| 140 | 13 x 10 | 0.87 s | 0.22 s | 4 ms |
+| 70 | 9 x 7 | 0.36 s | 0.18 s | 3 ms |
+
+Half the tokens cost a third of the encoder time, not half: the encoder works on patches
+before it merges each 3 x 3 block into one token, so 266 tokens are 2394 patches, and its
+attention compares every patch with every other one. A coarser grid costs box quality: on 300
+COCO photos, AP50 (the usual detection score, 0 to 100) was 49.8 at 280 tokens, 41.4 at 140 and
+29.1 at 70 (`experiments/locate/RESULTS.md`). A 4-bit vision encoder (144 MB) scored the same
+as 8-bit at each count, but was not faster on the desktop CPU. A smaller encoder trained to copy the full one
+(distillation: 8 or 6 of its 16 layers) does better than cutting tokens: 8 layers at 280 tokens
+scored 47.3 in 1.18 s, and at about 0.45 s an 8-layer encoder at 140 tokens scored 38.8 where the
+full one at 70 tokens scored 29.1.
+
+The projector file holds an audio encoder as well (312 of its 555 MB), which `kiln_locate`
+never uses. `scripts/strip_projector.py --keep vision` writes a 217 MB file that gives the
+same boxes; on the desktop the whole run then peaks at 774 MB instead of 1094 MB. This was
+run on Linux x86 only.
 
 ## Speech models
 
