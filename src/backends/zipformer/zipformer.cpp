@@ -55,7 +55,9 @@ void fft_radix2(std::vector<float>& re, std::vector<float>& im) {
     }
 }
 
-void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>& out, int& n_frames) {
+// False when should_stop() ended it early (asked once per second of audio).
+bool compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>& out, int& n_frames,
+                         const std::function<bool()>& should_stop) {
     constexpr int sr = 16000;
     constexpr int frame_len = 400;   // 25 ms
     constexpr int frame_shift = 160; // 10 ms
@@ -71,7 +73,7 @@ void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>&
     if (n_frames <= 0) {
         out.clear();
         n_frames = 0;
-        return;
+        return true;
     }
 
     // Povey window: pow(0.5 - 0.5*cos(2*pi*i/(N-1)), 0.85)
@@ -115,6 +117,7 @@ void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>&
     };
 
     for (int f = 0; f < n_frames; ++f) {
+        if (f % 100 == 0 && should_stop && should_stop()) return false;
         int64_t start = (int64_t)f * frame_shift + frame_shift / 2 - frame_len / 2;
         float mean = 0.0f;
         for (int i = 0; i < frame_len; ++i) {
@@ -145,6 +148,7 @@ void compute_kaldi_fbank(const float* pcm, size_t n_samples, std::vector<float>&
             dst[m] = std::log(std::max(e, 1.1920929e-7f));
         }
     }
+    return true;
 }
 
 // ============================================================================
@@ -1028,7 +1032,10 @@ bool Model::transcribe(const float* pcm, size_t n_samples, int n_threads,
 
     std::vector<float> fbank;
     int n_frames = 0;
-    compute_kaldi_fbank(padded.data(), padded.size(), fbank, n_frames);
+    if (!compute_kaldi_fbank(padded.data(), padded.size(), fbank, n_frames, should_stop)) {
+        if (out_tokens) *out_tokens = 0;
+        return false;
+    }
     if (n_frames < hp_.chunk_input_frames) {
         if (out_tokens) *out_tokens = 0;
         return true;
