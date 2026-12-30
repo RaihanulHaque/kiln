@@ -6,6 +6,7 @@ down English best, and why kiln cannot simply load Whisper or Parakeet.
 
 **Where this was run:** Linux x86_64, Ryzen 5 8500G, CPU only, 8 threads, 2026-10-13. Not run
 on macOS, Android or iOS. Section 6 has the steps to repeat it on a Mac.
+Section 7 is a later and separate run: tinyasr on Bengali, on Linux and the Galaxy A17 5G.
 
 **How far to trust it:** the numbers below were written down from the run's output. The folder
 with the models, the audio, the scripts and every transcript was a temporary one and was lost
@@ -234,3 +235,92 @@ order make a long recording with a known text.
 
 If this is going to be repeated more than once, it should become a script in `scripts/` that
 is run and checked on the machine it is written on.
+
+## 7. Bengali: tinyasr (2026-12-30)
+
+[tinyasr](https://github.com/dkaraush/tinyasr) is a Rust library with small 4-bit speech models
+(29 to 38 MB downloads, 75 languages; code and models are Apache 2.0), published by Telegram on Hugging Face as
+`TelegramMessenger/TinyASR`. **kiln does not run it.** It was measured with its own library, at
+commit `c2e03f2`, to see whether it is worth adding for Bengali, which Parakeet v3 does not know.
+
+**Where this was run:** Linux x86_64 (Ryzen 5 8500G, CPU) and the Galaxy A17 5G. Not run on
+macOS or iOS. Only finished recordings: live transcription was not tried.
+
+Two words used below. At each slice of sound the model scores the possible next pieces of text,
+"nothing" among them. **Greedy** (`beam = 1`) takes the best one and moves on. **Beam 4**, tinyasr's
+default, keeps the four best sentences so far and picks one at the end.
+
+### Read Bengali
+
+98 clips from the start of the FLEURS `bn_in` test set (1312 s, 1854 words), on the Ryzen:
+
+| model | search | words wrong (WER) | characters wrong (CER) |
+|---|---|---|---|
+| `bn.tzf` (40 MB, 36 MB download) | beam 4 | 12.9% | 3.9% |
+| `bn.tzf` | greedy | 13.4% | 4.2% |
+| `gu-bn-pa-si-or-as.tzf` (six languages) | beam 4 | 15.0% | 4.4% |
+
+tinyasr's own table says 14.45% for `bn` with beam 4 on 400 FLEURS clips. Part of the errors is
+spelling only: the reference has `6000` where the model writes the number in words.
+
+### Bengali mixed with English: use greedy
+
+81 clips of natural speech (1090 s: a business talk, a lecture, an admissions video) from
+`kraider24k/banglish-speech-corpus-v0`. Both models write both languages in one sentence. But
+**beam search loses whole sentences**. The last column counts clips where it wrote less than half
+as many words as greedy did with the same model; the empty clips are among them.
+
+| model | search | words written | empty clips | under half of greedy |
+|---|---|---|---|---|
+| `bn` | greedy | 2806 | 0 | |
+| `bn` | beam 4 (default) | 2340 | 9 | 15 |
+| `bn` | beam 8 | 1984 | 18 | 26 |
+| six languages | greedy | 2823 | 0 | |
+| six languages | beam 4 | 2533 | 1 | 6 |
+
+It looks like the open issue [dkaraush/tinyasr#91](https://github.com/dkaraush/tinyasr/issues/91);
+the cause was not traced here. None of the 98 FLEURS clips lost words this way.
+
+There is no error rate for this set: its texts do not line up with the start and end of the
+clips, and they spell the same English word sometimes in Latin and sometimes in Bengali letters. tinyasr does that
+too ("digit" and ডিজিট, 10 and দশ), so an app has to accept both. Names can go wrong:
+"Perplexity" became পাবলিক সিটি.
+
+### Speed
+
+| device | search, threads | speed |
+|---|---|---|
+| Ryzen 5 8500G | greedy, 1 | 26x |
+| Ryzen 5 8500G | beam 4, 1 | 25x |
+| Ryzen 5 8500G | beam 4, 4 | 47x |
+| Galaxy A17 5G | greedy, 2 | 11x to 12x |
+
+On the Ryzen the peak memory was about 115 MB. The phone run, with Parakeet next to it, is in
+[devices/galaxy-a17-5g.md](devices/galaxy-a17-5g.md).
+
+### Still open
+
+- Noise, prices and item names, and the speech of the people who would use it.
+- Live transcription. [dkaraush/tinyasr#72](https://github.com/dkaraush/tinyasr/issues/72) reports it
+  falling behind and growing in memory on a slow device.
+- How to add it: link the Rust library through its C API, or port the models to kiln.
+  The files are tinyasr's own format (`.tzf`), so kiln's Zipformer2 backend does not load them.
+
+### Repeating it
+
+The test program was a small Rust one with `tinyasr` as a path dependency. For each clip it does
+the following, and the clock covers these lines only:
+
+```rust
+// before the clips: let mut m = Models::load_file("bn.tzf", "silero_vad.onnx")?; m.set_threads(2);
+let mut t = Transcription::new(&m, "bn", 1)?;      // 1 = greedy, 4 = the default beam
+t.push(&pcm);                                      // the whole clip: 16 kHz, one channel, f32
+t.finish();
+let words: Vec<String> = t.flat_map(|p| p.into_iter().map(|w| w.text)).collect();
+```
+
+- **FLEURS clips:** the first 70 MB of `data/bn_in/audio/test.tar.gz` in `google/fleurs`, without the
+  last clip, which is cut off. The correct texts are the third column of `data/bn_in/test.tsv`.
+- **Scoring:** both texts in Unicode NFC, Bengali digits turned into 0 to 9, lower case, punctuation
+  turned into spaces, zero-width characters removed; then the edit distance over all words together
+  (over all characters without spaces for CER).
