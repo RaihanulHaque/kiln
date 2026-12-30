@@ -131,3 +131,29 @@ build before the convolution change and the one after, run old, new, new, old:
 The 3.1 s test clip takes 0.52 s, against 0.65 s for Parakeet (669 MB) and 9.1 s for Whisper base
 in the same test run (one call each). `kiln_cancel` sent 200 ms into silence returns after 0.23 to
 0.30 s; before the change the call ran to its end. Three clips gave the same text before and after with the Q8_0 file.
+
+## tinyasr, Bengali speech to text (not part of kiln, 2026-12-30)
+
+[tinyasr](https://github.com/dkaraush/tinyasr) at `c2e03f2`, its `bn` model (40 MB) and its own
+Rust library, run from adb and tied to the fast cores with `taskset`. Greedy search; why not the default is in
+[ASR_COMPARISON.md](../ASR_COMPARISON.md) §7. Parakeet (TDT 0.6B v3 Q8_0, 669 MB) ran in the same session through the
+kiln 0.8.0 build of 2026-12-12 that was still on the phone.
+
+| | tinyasr, 2 threads | tinyasr, 1 thread | Parakeet in kiln, 2 threads |
+|---|---|---|---|
+| 3.1 s clip | 0.27 s | 0.39 s | 0.55 to 0.56 s |
+| 13.5 s clip | 1.16 s | 1.75 s | 2.52 to 2.60 s |
+| peak memory | 120 MB | 98 MB | 732 MB |
+
+The table compares speed only: Parakeet does not know Bengali. The 13.5 s clip is the same for
+both; the 3.1 s ones are different recordings. Five runs per clip for tinyasr, three for
+Parakeet. tinyasr's memory is from the FLEURS clips below.
+
+- **19 FLEURS clips (248 s), order 2, 1, 1, 2 threads:** 21.2, 32.7, 32.7, 22.1 s of work, so 11x to 12x
+  real time on two threads and 7.6x on one. Beam 4 on two threads: 24.6 s.
+- **98 FLEURS clips (1312 s) in one go, 2 threads:** 115 s, 11.4x. Between 11.1x and 11.6x from start
+  to end; the battery went from 28.6 to 29.1 °C.
+- **Accuracy:** 13.4% of words wrong, as on the Ryzen; the text is the same on 90 of the 98 clips.
+- **Loading:** 0.6 s the first time, 0.3 s after.
+
+Not tried: live transcription, an app, a noisy place.
