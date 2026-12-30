@@ -263,7 +263,7 @@ default, keeps the four best sentences so far and picks one at the end.
 tinyasr's own table says 14.45% for `bn` with beam 4 on 400 FLEURS clips. Part of the errors is
 spelling only: the reference has `6000` where the model writes the number in words.
 
-### Bengali mixed with English: use greedy
+### Bengali mixed with English: run both searches
 
 81 clips of natural speech (1090 s: a business talk, a lecture, an admissions video) from
 `kraider24k/banglish-speech-corpus-v0`. Both models write both languages in one sentence. But
@@ -281,6 +281,22 @@ as many words as greedy did with the same model; the empty clips are among them.
 It looks like the open issue [dkaraush/tinyasr#91](https://github.com/dkaraush/tinyasr/issues/91);
 the cause was not traced here. None of the 98 FLEURS clips lost words this way.
 
+Greedy left no clip empty, but it is less steady about English words. One recorded Bengali sentence
+with a short English phrase in it was changed slightly in 13 ways (louder, quieter, a little silence in
+front, and so on). Greedy wrote the phrase in English letters in 8 of the 13, beam 4 in all 13. That is
+one sentence: on other clips beam 4 did not always prefer English letters.
+
+So **run both, and use the beam 4 text unless it has fewer than 80% of greedy's words**:
+
+| clips | greedy's text used | words written | empty clips |
+|---|---|---|---|
+| 81 mixed | 19 | 2816 (greedy alone 2806) | 0 |
+| 98 FLEURS | 0 | 1851 (greedy alone 1855) | 0 |
+
+On FLEURS that is beam 4's 12.9% WER. The two groups are far apart: of the mixed clips, those below the line had
+73% of greedy's words at most, and the others 89% or more. The 80% was chosen on these same clips, so it still
+needs a test on new ones. The cost is about the time of both searches added together.
+
 There is no error rate for this set: its texts do not line up with the start and end of the
 clips, and they spell the same English word sometimes in Latin and sometimes in Bengali letters. tinyasr does that
 too ("digit" and ডিজিট, 10 and দশ), so an app has to accept both. Names can go wrong:
@@ -295,7 +311,8 @@ too ("digit" and ডিজিট, 10 and দশ), so an app has to accept both. 
 | Ryzen 5 8500G | beam 4, 4 | 47x |
 | Galaxy A17 5G | greedy, 2 | 11x to 12x |
 
-On the Ryzen the peak memory was about 115 MB. The phone run, with Parakeet next to it, is in
+Both searches one after the other were not timed on the phone; adding up the separate runs gives about
+5x real time on two threads. On the Ryzen the peak memory was about 115 MB. The phone run, with Parakeet next to it, is in
 [devices/galaxy-a17-5g.md](devices/galaxy-a17-5g.md).
 
 ### Still open
@@ -312,15 +329,19 @@ The test program was a small Rust one with `tinyasr` as a path dependency. For e
 the following, and the clock covers these lines only:
 
 ```rust
-// before the clips: let mut m = Models::load_file("bn.tzf", "silero_vad.onnx")?; m.set_threads(2);
-let mut t = Transcription::new(&m, "bn", 1)?;      // 1 = greedy, 4 = the default beam
+// before the clips: let mut m = Models::load_file("bn.tzf", "silero_vad.onnx")?; m.set_threads(threads);
+let mut t = Transcription::new(&m, "bn", beam)?;   // 1 = greedy, 4 = the default beam
 t.push(&pcm);                                      // the whole clip: 16 kHz, one channel, f32
 t.finish();
 let words: Vec<String> = t.flat_map(|p| p.into_iter().map(|w| w.text)).collect();
 ```
 
+- **Settings:** `threads` and `beam` are the ones in each table row. The text can differ a little
+  between processors: the phone and the Ryzen agreed on 90 of the 98 FLEURS clips.
+- **Files** (SHA-256, first 16 digits): `bn.tzf` `4ffebaba81f6b29e`, `gu-bn-pa-si-or-as.tzf`
+  `51e11a0bd0b8f4d5`, `silero_vad.onnx` `f6f4407b41e05e27`. The revisions of the two datasets were not written down.
 - **FLEURS clips:** the first 70 MB of `data/bn_in/audio/test.tar.gz` in `google/fleurs`, without the
   last clip, which is cut off. The correct texts are the third column of `data/bn_in/test.tsv`.
 - **Scoring:** both texts in Unicode NFC, Bengali digits turned into 0 to 9, lower case, punctuation
-  turned into spaces, zero-width characters removed; then the edit distance over all words together
-  (over all characters without spaces for CER).
+  turned into spaces, zero-width characters removed; then the edit distance of each clip on its own,
+  added up and divided by the number of words in all the correct texts (characters without spaces for CER).
